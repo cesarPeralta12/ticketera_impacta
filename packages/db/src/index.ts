@@ -3,6 +3,7 @@ export { prisma } from "./client";
 export { DomainError, requireEnv } from "./operations/shared";
 export * from "./operations/access";
 export * from "./operations/accounts";
+export * from "./operations/cashless";
 export * from "./operations/bootstrap";
 export * from "./operations/event-delete";
 export * from "./operations/event-limit";

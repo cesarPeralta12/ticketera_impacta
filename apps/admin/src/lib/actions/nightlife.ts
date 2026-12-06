@@ -1,5 +1,6 @@
 "use server";
 
+import { notifyCashless } from "@/lib/cashless";
 import { revalidatePath } from "next/cache";
 import { MAX_REPEAT_WEEKS } from "@ticketera/core";
 import { DomainError, getVoucher, prisma, redeemVoucher, repeatWeeklyNights, type Voucher } from "@ticketera/db";
@@ -87,6 +88,7 @@ export async function repeatNightsAction(_prev: FormState, formData: FormData): 
 
   try {
     const { created, skipped } = await repeatWeeklyNights({ templateSessionId: night.id, weekdays, weeks: weeks.data, staffId: staff.id });
+    if (created > 0) notifyCashless(night.eventId);
     revalidatePath(`/eventos/${night.eventId}`);
     if (created === 0) return { error: skipped > 0 ? "Esas noches ya existen." : "No hay noches para crear con esos días." };
     return {

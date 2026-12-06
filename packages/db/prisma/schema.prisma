@@ -485,6 +485,8 @@ model Event {
   imageUrl            String?
   category            EventCategory        @default(OTRO)
   status              EventStatus          @default(DRAFT)
+  /// «Usa cashless»: el evento se avisa al sistema cashless (cashless.proshop.lat) y sus entradas se canjean por manillas.
+  cashless            Boolean              @default(false)
   mode                EventMode            @default(TICKETING)
   /// Cliente/organizador dueño del evento (null = evento propio de IMPACTA).
   clientId            String?

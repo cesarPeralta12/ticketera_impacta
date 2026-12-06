@@ -8,6 +8,7 @@ export function EventFields({
   defaults,
   clients,
   categories = Object.values(EventCategory),
+  cashlessOption = false,
 }: {
   defaults?: {
     title: string;
@@ -18,6 +19,7 @@ export function EventFields({
     clientId: string | null;
     transfersEnabled: boolean;
     small?: boolean;
+    cashless?: boolean;
     minAge?: number | null;
     requiredDocument?: string | null;
     dressCode?: string | null;
@@ -31,6 +33,8 @@ export function EventFields({
   clients: { id: string; name: string }[] | null;
   /** Categorías que admite el organizador (un boliche, solo "Boliche"). */
   categories?: EventCategory[];
+  /** Mostrar «Usa cashless» (solo iPass la ve y la cambia). */
+  cashlessOption?: boolean;
 }) {
   return (
     <>
@@ -84,6 +88,18 @@ export function EventFields({
             </span>
           </span>
         </label>
+        {cashlessOption && (
+          <label className="flex items-start gap-2 text-sm sm:col-span-2">
+            <input type="checkbox" name="cashless" defaultChecked={defaults?.cashless ?? false} className="mt-1 h-4 w-4 accent-[var(--accent)]" />
+            <span>
+              Usa cashless
+              <span className="block text-xs font-normal text-[var(--ink-dim)]">
+                El evento pasa al sistema cashless con sus fechas, y sus entradas se canjean por manillas con saldo. Si lo quitas,
+                allá queda marcado como que ya no lo usa.
+              </span>
+            </span>
+          </label>
+        )}
         {clients && (
           <label className="label">
             Cliente (iPass opera el evento)

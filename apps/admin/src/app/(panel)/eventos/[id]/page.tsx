@@ -133,6 +133,7 @@ export default async function EventDetailPage({ params, searchParams }: Props) {
           <h1 className="mt-1 text-2xl font-semibold tracking-tight">{event.title}</h1>
           <p className="text-sm text-[var(--ink-muted)]">
             {CATEGORY_LABEL[event.category]} · {MODE_LABEL[event.mode]}
+            {event.cashless && " · Usa cashless"}
             {clientMode && <> · {event.client ? `Cliente: ${event.client.name}` : "Evento propio"}</>}
             {!guestList && (
               <>
@@ -461,7 +462,7 @@ export default async function EventDetailPage({ params, searchParams }: Props) {
             <h2 className="eyebrow mb-4">Datos del evento</h2>
             <ActionForm action={updateEventAction} successMessage="Cambios guardados." className="flex flex-col gap-5">
               <input type="hidden" name="eventId" value={event.id} />
-              <EventFields defaults={event} clients={clientMode ? clients : null} categories={allowedCategories(staff)} />
+              <EventFields defaults={event} clients={clientMode ? clients : null} categories={allowedCategories(staff)} cashlessOption={staff.platform} />
               <button type="submit" className="btn btn-primary w-fit">
                 Guardar cambios
               </button>

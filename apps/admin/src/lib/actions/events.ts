@@ -23,6 +23,7 @@ import {
   zonedDateTimeToUtc,
 } from "@ticketera/core";
 import {
+  cashlessEvent,
   DomainError,
   EventCategory,
   EventMode,
@@ -40,6 +41,7 @@ import {
 import { formObject, intField, moneyField, zodErrors, type FormState } from "@/lib/forms";
 import { allowedCategories, requireEditor } from "@/lib/session";
 import { logAudit } from "@/lib/audit";
+import { notifyCashless } from "@/lib/cashless";
 
 async function audit(actorId: string, action: string, entity: string, entityId: string, data?: object) {
   await logAudit({ actorType: "staff", actorId, action, entity, entityId, data: data ? JSON.parse(JSON.stringify(data)) : undefined });
@@ -67,6 +69,11 @@ const eventSchema = z.object({
     .literal("on")
     .optional()
     .transform((v) => v === "on"),
+  /** Casilla «Usa cashless» (solo la ve y la guarda iPass): el evento pasa al sistema cashless. */
+  cashless: z
+    .literal("on")
+    .optional()
+    .transform((v) => v === "on"),
   // Condiciones y contacto (todo opcional; vacío = no se muestra).
   minAge: z.coerce.number().int().refine((n) => (MIN_AGE_OPTIONS as readonly number[]).includes(n), "Edad no válida.").optional(),
   requiredDocument: z.string().max(120).optional(),
@@ -82,6 +89,8 @@ const eventSchema = z.object({
 function eventData(data: z.infer<typeof eventSchema>) {
   return {
     ...data,
+    // «Usa cashless» lo decide cada acción (solo iPass la cambia): undefined = no se toca.
+    cashless: undefined,
     description: data.description ?? null,
     imageUrl: data.imageUrl ?? null,
     minAge: data.minAge ?? null,
@@ -132,6 +141,7 @@ export async function createEventAction(_prev: FormState, formData: FormData): P
         organizationId: staff.organization.id,
         slug: await uniqueSlug(parsed.data.title),
         ...eventData(parsed.data),
+        cashless: staff.platform && parsed.data.cashless,
         clientId: client.clientId,
       },
       { ignoreLimit: staff.platform },
@@ -141,6 +151,7 @@ export async function createEventAction(_prev: FormState, formData: FormData): P
     throw error;
   }
   await audit(staff.id, "event.create", "Event", event.id);
+  notifyCashless(event.id);
   // Sigue el asistente: lugar y fecha, entradas, revisar y publicar (se puede salir en cualquier paso).
   redirect(`/eventos/${event.id}/asistente/lugar`);
 }
@@ -166,12 +177,15 @@ export async function updateEventAction(_prev: FormState, formData: FormData): P
     where: { id: event.id },
     data: {
       ...eventData(parsed.data),
+      ...(staff.platform ? { cashless: parsed.data.cashless } : {}),
       clientId: client.clientId,
       // Sin cliente no hay espacio de cliente que mantener abierto.
       ...(client.clientId ? {} : { clientAccessEnabled: false, clientAccessUntil: null }),
     },
   });
   await audit(staff.id, "event.update", "Event", event.id);
+  // También si le quitaron «Usa cashless»: cashless lo marca así.
+  notifyCashless(event.id, { force: event.cashless });
   revalidatePath(`/eventos/${event.id}`);
   return { ok: true };
 }
@@ -192,6 +206,7 @@ export async function publishEventAction(_prev: FormState, formData: FormData): 
       if (error instanceof DomainError) return { error: error.message };
       throw error;
     }
+    notifyCashless(event.id);
     revalidatePath(`/eventos/${event.id}`, "layout");
     return { ok: true };
   }
@@ -203,6 +218,7 @@ export async function publishEventAction(_prev: FormState, formData: FormData): 
     data: { status: "PUBLISHED", publishedAt: new Date(), reviewNote: null },
   });
   await audit(staff.id, "event.publish", "Event", event.id);
+  notifyCashless(event.id);
   revalidatePath(`/eventos/${event.id}`, "layout");
   return { ok: true };
 }
@@ -214,6 +230,7 @@ export async function unpublishEventAction(_prev: FormState, formData: FormData)
   if (!event) return { error: "Evento no encontrado." };
   await prisma.event.update({ where: { id: event.id }, data: { status: "DRAFT" } });
   await audit(staff.id, "event.unpublish", "Event", event.id);
+  notifyCashless(event.id);
   revalidatePath(`/eventos/${event.id}`, "layout");
   return { ok: true };
 }
@@ -233,7 +250,10 @@ export async function deleteEventAction(_prev: FormState, formData: FormData): P
   if (hasHistory(footprint) && plainTitle(String(formData.get("confirmTitle") ?? "")) !== plainTitle(event.title)) {
     return { fieldErrors: { confirmTitle: `Escribe el nombre del evento tal cual: ${event.title}` } };
   }
+  // Con «Usa cashless», cashless lo recibe como cancelado: allá nunca se borra (puede tener saldo en manillas).
+  const forCashless = event.cashless ? await cashlessEvent(event.id) : null;
   await deleteEventCompletely(event.id);
+  if (forCashless) notifyCashless(event.id, { snapshot: { ...forCashless, estado: "CANCELLED" } });
   await logAudit({
     actorType: "staff",
     actorId: staff.id,
@@ -309,6 +329,7 @@ export async function createSessionAction(_prev: FormState, formData: FormData):
 
   const session = await prisma.eventSession.create({ data: { eventId: event.id, venueId: venueId!, ...parsed.data } });
   await audit(staff.id, "session.create", "EventSession", session.id);
+  notifyCashless(event.id);
   revalidatePath(`/eventos/${event.id}`);
   if (form.next === "asistente") redirect(`/eventos/${event.id}/asistente/entradas`);
   return { ok: true, message: `${noun.One} agregada: cárgale los precios.` };
@@ -345,6 +366,7 @@ export async function updateSessionAction(_prev: FormState, formData: FormData):
     from: { startsAt: session.startsAt, endsAt: session.endsAt, doorsOpenAt: session.doorsOpenAt, salesEndAt: session.salesEndAt },
     to: parsed.data,
   });
+  notifyCashless(session.eventId);
   revalidatePath(`/eventos/${session.eventId}`);
   revalidatePath(`/eventos/${session.eventId}/funciones/${session.id}`);
   return { ok: true, message: "Horarios guardados." };
@@ -384,6 +406,7 @@ export async function duplicateSessionAction(_prev: FormState, formData: FormDat
     if (error instanceof DomainError) return { fieldErrors: { date: error.message } };
     throw error;
   }
+  notifyCashless(template.eventId);
   revalidatePath(`/eventos/${template.eventId}`);
   redirect(`/eventos/${template.eventId}/funciones/${copy.id}`);
 }
@@ -401,6 +424,7 @@ export async function deleteSessionAction(_prev: FormState, formData: FormData):
   }
   await prisma.eventSession.delete({ where: { id: session.id } });
   await audit(staff.id, "session.delete", "EventSession", session.id);
+  notifyCashless(session.eventId);
   redirect(`/eventos/${session.eventId}`);
 }
 

@@ -55,6 +55,8 @@ export default auth((req) => {
     pathname === "/api/cron/limpiar-material" ||
     // La app móvil de puerta usa tokens propios (Authorization: Bearer), no la cookie del panel.
     pathname.startsWith("/api/v1/") ||
+    // El sistema cashless entra con la clave compartida (Authorization: Bearer CASHLESS_SECRET): la verifica cada ruta.
+    pathname.startsWith("/api/integracion/cashless/") ||
     // Íconos y logos: se ven también en el login.
     /^\/((apple-)?icon[\w-]*(\.(svg|png))?|ipass-logo[\w-]*\.svg)$/.test(pathname)
   ) {

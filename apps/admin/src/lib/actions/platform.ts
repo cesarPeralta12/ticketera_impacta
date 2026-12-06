@@ -1,5 +1,6 @@
 "use server";
 
+import { notifyCashless } from "@/lib/cashless";
 import { cookies } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
@@ -130,6 +131,7 @@ export async function approveEventAction(_prev: FormState, formData: FormData): 
     if (error instanceof DomainError) return { error: error.message };
     throw error;
   }
+  notifyCashless(String(formData.get("eventId")));
   revalidatePath("/aprobaciones");
   return { ok: true };
 }
@@ -142,6 +144,7 @@ export async function rejectEventAction(_prev: FormState, formData: FormData): P
     if (error instanceof DomainError) return { fieldErrors: { note: error.message } };
     throw error;
   }
+  notifyCashless(String(formData.get("eventId")));
   revalidatePath("/aprobaciones");
   return { ok: true };
 }

@@ -48,6 +48,8 @@ Las mismas en las dos (salvo donde se indica). Los secretos se generan con
 | `TRUSTED_PROXY_HOPS` | `1` (Coolify/Traefik). Con Cloudflare delante, `2`. Ver `docs/seguridad.md` |
 | `MAIL_FROM` | `IMPACTA <noreply@tudominio.bo>` |
 | `MAIL_REPLY_TO` | (opcional) dirección de soporte |
+| `CASHLESS_URL` | solo el panel: `https://cashless.proshop.lat` (ver `docs/integracion-cashless.md`) |
+| `CASHLESS_SECRET` | solo el panel: la **misma** clave que `IPASS_SECRET` en cashless |
 
 Con `PAYMENT_PROVIDER=directo` cualquiera puede "comprar" sin pagar: sirve para pruebas y para eventos de invitación, no para vender.
 

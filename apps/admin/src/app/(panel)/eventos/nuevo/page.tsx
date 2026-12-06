@@ -44,7 +44,7 @@ export default async function NewEventPage() {
         </p>
       )}
       <ActionForm action={createEventAction} className="card flex flex-col gap-5 p-6">
-        <EventFields clients={staff.organization.isPlatform ? clients : null} categories={allowedCategories(staff)} />
+        <EventFields clients={staff.organization.isPlatform ? clients : null} categories={allowedCategories(staff)} cashlessOption={staff.platform} />
         <button type="submit" disabled={quota?.reached} className="btn btn-primary w-fit disabled:cursor-not-allowed disabled:opacity-50">
           {isNightlife(staff) ? "Crear noche" : "Crear evento"}
         </button>
