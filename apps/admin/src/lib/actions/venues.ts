@@ -31,6 +31,7 @@ import { formObject, intField, zodErrors, type FormState } from "@/lib/forms";
 import { requireEditor } from "@/lib/session";
 import { TIMEZONES } from "@/lib/timezones";
 import { logAudit } from "@/lib/audit";
+import { notifyCashless } from "@/lib/cashless";
 
 async function ownedVenue(organizationId: string, venueId: string) {
   return prisma.venue.findFirst({ where: { id: venueId, organizationId } });
@@ -603,11 +604,18 @@ export async function deleteSectionAction(_prev: FormState, formData: FormData):
     revalidatePath(`/recintos/${section.venueId}`);
     return { ok: true, message: `"${section.name}" se borró. Sus ventas anuladas siguen en los reportes.` };
   }
+  // Los eventos que pierden tipos de entrada con esta sección: los que usan cashless reciben el aviso.
+  const touched = await prisma.eventSession.findMany({
+    where: { ticketTypes: { some: { sectionId: section.id } } },
+    distinct: ["eventId"],
+    select: { eventId: true },
+  });
   await prisma.$transaction([
     prisma.ticketType.deleteMany({ where: { sectionId: section.id } }),
     prisma.section.delete({ where: { id: section.id } }),
   ]);
   await logAudit({ actorType: "staff", actorId: staff.id, action: "section.delete", entity: "Section", entityId: section.id });
+  for (const { eventId } of touched) notifyCashless(eventId);
   revalidatePath(`/recintos/${section.venueId}`);
   return { ok: true };
 }

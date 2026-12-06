@@ -36,6 +36,7 @@ import { type FormState } from "@/lib/forms";
 import { sendOrderTicketsEmail } from "@/lib/mail";
 import { requireEditor, visibleEvent, type Staff } from "@/lib/session";
 import { logAudit } from "@/lib/audit";
+import { notifyCashless } from "@/lib/cashless";
 
 const MAX_FILE_BYTES = 5_000_000;
 /** Correos por clic: cada uno lleva sus QR; el resto se envía con otro clic ("enviar los que faltan"). */
@@ -383,6 +384,7 @@ export async function createImportTypeAction(formData: FormData): Promise<{ erro
     ),
   );
   await logAudit({ actorType: "staff", actorId: staff.id, action: "import.type.create", entity: "Event", entityId: event.id, data: { name, capacity, sessions: sessions.length } });
+  notifyCashless(event.id);
   revalidatePath(`/eventos/${event.id}/importar`);
   return { ok: true, name };
 }

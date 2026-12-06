@@ -8,6 +8,7 @@ import { readSheet } from "read-excel-file/universal";
 import { formObject, intField, zodErrors, type FormState } from "@/lib/forms";
 import { ROLES, can, requireEditor, visibleEvent, type Staff } from "@/lib/session";
 import { logAudit } from "@/lib/audit";
+import { notifyCashless } from "@/lib/cashless";
 
 /** IMPACTA en cualquier evento; el cliente solo en sus eventos con lista de invitados y con su espacio abierto. */
 async function guestEvent(staff: Staff, eventId: string) {
@@ -85,6 +86,7 @@ export async function createGuestTypeAction(_prev: FormState, formData: FormData
     },
   });
   await logAudit({ actorType: "staff", actorId: staff.id, action: "guest_type.create", entity: "TicketType", entityId: type.id });
+  notifyCashless(session.eventId);
   revalidateGuests(session.eventId, session.id);
   return { ok: true };
 }

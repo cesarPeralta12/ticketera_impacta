@@ -7,6 +7,7 @@ import { prisma } from "@ticketera/db";
 import { formObject, intField, moneyField, zodErrors, type FormState } from "@/lib/forms";
 import { requireEditor } from "@/lib/session";
 import { logAudit } from "@/lib/audit";
+import { notifyCashless } from "@/lib/cashless";
 
 async function audit(actorId: string, action: string, entityId: string, data?: object) {
   await logAudit({ actorType: "staff", actorId, action, entity: "TicketType", entityId, data: data ? JSON.parse(JSON.stringify(data)) : undefined });
@@ -132,6 +133,7 @@ export async function createPhasesAction(_prev: FormState, formData: FormData): 
     section: section.id,
     phases: phases.map((p) => ({ name: p.name, price: p.price, capacity: p.capacity, startsAt: p.startsAt?.toISOString() ?? null })),
   });
+  notifyCashless(session.eventId);
   revalidatePath(`/eventos/${session.eventId}/funciones/${session.id}`);
   return { ok: true, message: `Listo: ${phases.length} fases en "${section.name}". Se vende primero "${phases[0]!.name}".` };
 }

@@ -2,7 +2,8 @@
  * Integración con el sistema cashless (cashless.proshop.lat), contrato v1. El contrato vive en el repositorio de cashless
  * (docs/integracion-ipass.md) y es la fuente de verdad; aquí está el lado de iPass:
  *
- *  - el evento con «Usa cashless» en el formato del contrato (aviso firmado y lista para sincronizar);
+ *  - el evento con «Usa cashless» en el formato del contrato (aviso firmado y lista para sincronizar), con sus
+ *    funciones y sus tipos de entrada;
  *  - la firma del aviso (HMAC-SHA256 de `fecha.cuerpo`) y su envío, que dice si conviene reintentar;
  *  - la clave de cashless en los pedidos que llegan (comparación de tiempo constante);
  *  - la consulta de una entrada para el canje por manilla: solo mira, no marca la entrada ni cuenta un ingreso.
@@ -19,7 +20,7 @@ import {
   verifyDynamicPayload,
   type PrintStateName,
 } from "@ticketera/core";
-import type { EventStatus } from "../generated/prisma/client";
+import type { EventStatus, Prisma } from "../generated/prisma/client";
 import { prisma } from "../client";
 import { findExternalTicket } from "./access";
 import { BOX_OFFICE_BUYER } from "./sales";
@@ -35,6 +36,9 @@ export type CashlessFunction = {
   cancelada: boolean;
 };
 
+/** Un tipo de entrada del evento: cashless arma con él un tipo de cliente y lo reconoce por el id aunque cambie el nombre. */
+export type CashlessTicketType = { id: string; nombre: string };
+
 /** El evento completo, igual en el aviso y en la lista. */
 export type CashlessEvent = {
   id: string;
@@ -44,7 +48,12 @@ export type CashlessEvent = {
   moneda: string;
   organizador: { id: string; nombre: string };
   funciones: CashlessFunction[];
+  /** Todos los tipos de entrada de todas sus funciones (también agotados, ocultos o sin venta); [] si no tiene. */
+  tiposEntrada: CashlessTicketType[];
 };
+
+/** Como en la página del evento; a igual orden, el que se creó primero. */
+const TICKET_TYPE_ORDER: Prisma.TicketTypeOrderByWithRelationInput[] = [{ sortOrder: "asc" }, { createdAt: "asc" }, { id: "asc" }];
 
 const eventSelect = {
   id: true,
@@ -54,7 +63,14 @@ const eventSelect = {
   organization: { select: { id: true, name: true, currency: true } },
   sessions: {
     orderBy: { startsAt: "asc" },
-    select: { id: true, startsAt: true, endsAt: true, cancelledAt: true, venue: { select: { name: true, city: true } } },
+    select: {
+      id: true,
+      startsAt: true,
+      endsAt: true,
+      cancelledAt: true,
+      venue: { select: { name: true, city: true } },
+      ticketTypes: { orderBy: TICKET_TYPE_ORDER, select: { id: true, name: true } },
+    },
   },
 } as const;
 
@@ -64,7 +80,14 @@ type EventRow = {
   status: EventStatus;
   cashless: boolean;
   organization: { id: string; name: string; currency: string };
-  sessions: { id: string; startsAt: Date; endsAt: Date | null; cancelledAt: Date | null; venue: { name: string; city: string | null } }[];
+  sessions: {
+    id: string;
+    startsAt: Date;
+    endsAt: Date | null;
+    cancelledAt: Date | null;
+    venue: { name: string; city: string | null };
+    ticketTypes: { id: string; name: string }[];
+  }[];
 };
 
 function toCashlessEvent(e: EventRow): CashlessEvent {
@@ -83,6 +106,8 @@ function toCashlessEvent(e: EventRow): CashlessEvent {
       ciudad: s.venue.city?.trim() || null,
       cancelada: s.cancelledAt !== null,
     })),
+    // En el orden de las funciones y, dentro de cada una, en el de la página del evento.
+    tiposEntrada: e.sessions.flatMap((s) => s.ticketTypes.map((t) => ({ id: t.id, nombre: t.name }))),
   };
 }
 

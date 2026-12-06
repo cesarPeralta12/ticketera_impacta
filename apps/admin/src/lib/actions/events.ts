@@ -650,6 +650,7 @@ export async function addTicketTypeAction(_prev: FormState, formData: FormData):
     ...(entryUntil ? { entryUntil: entryUntil.toISOString() } : {}),
     shifted: adjusted.filter((a) => a.changed).map((a) => a.type.id),
   });
+  notifyCashless(session.eventId); // cashless arma un tipo de cliente por tipo de entrada
   revalidatePath(`/eventos/${session.eventId}/funciones/${session.id}`);
   revalidatePath(`/eventos/${session.eventId}/asistente/entradas`);
   return { ok: true };
@@ -798,6 +799,7 @@ export async function deleteTicketTypeAction(_prev: FormState, formData: FormDat
   if (type._count.orderItems > 0) return { error: "Ya tiene ventas: no se puede borrar." };
   await prisma.ticketType.delete({ where: { id: type.id } });
   await audit(staff.id, "ticket_type.delete", "TicketType", type.id);
+  notifyCashless(type.session.eventId);
   revalidatePath(`/eventos/${type.session.eventId}/funciones/${type.sessionId}`);
   return { ok: true };
 }

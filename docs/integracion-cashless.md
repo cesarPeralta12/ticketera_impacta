@@ -29,7 +29,19 @@ evento completo (`cashlessEvent`) cuando un evento con «Usa cashless»:
 - se crea, se edita (título, casilla) o se le quita «Usa cashless» (este último se avisa con `cashless: false`);
 - se publica, se envía a revisión, se aprueba, se rechaza o pasa a borrador;
 - gana, cambia o pierde funciones (crear, editar horarios, duplicar, repetir noches, borrar);
+- gana o pierde tipos de entrada: precio nuevo, fases, tipo de invitación, tipo para importar, borrar un precio o una
+  sección sin ventas (hoy un tipo de entrada no se puede renombrar en iPass);
 - se borra: se avisa como `CANCELLED` (en cashless nunca se borra, puede tener saldo).
+
+### `tiposEntrada`
+
+El evento lleva `tiposEntrada: [{ id, nombre }]`, igual en el aviso y en la lista: **todos** los `TicketType` de todas
+sus funciones (también agotados, ocultos, sin venta o de una función cancelada), en el orden de las funciones y, dentro
+de cada una, en el de la página del evento; `[]` si todavía no tiene. El aviso manda siempre la lista entera. Con eso
+cashless arma un tipo de cliente por tipo de entrada y lo reconoce por el `id` aunque cambie el nombre.
+
+Un evento con varias funciones tiene un tipo por función: tres noches con «General» mandan tres «General» con `id`
+distinto.
 
 Se envía con `after()` de Next, después de responder: si falla, lo guardado en iPass no cambia. Si cashless no responde
 o responde 5xx, se reintenta a los 1, 5 y 30 minutos con el evento como esté en ese momento; un 401 o 400 no se
@@ -55,8 +67,10 @@ Una entrada ya usada en la puerta sigue siendo válida para el canje: «una entr
 
 ## Pruebas
 
-- `packages/db/test/cashless.test.ts`: formato del evento y de la lista, firma del aviso, reintentos, clave y canje
-  (válida, otro evento, no existe, anulada).
+- `packages/db/test/cashless.test.ts`: formato del evento y de la lista (con `tiposEntrada`), firma del aviso,
+  reintentos, clave y canje (válida, otro evento, no existe, anulada).
 - Probado de punta a punta el 5/12/2026 con el código real de cashless en local: aviso al crear, al agregar la fecha, al
   publicar, al cambiar el título y al quitar «Usa cashless»; reintento con cashless caído; «Sincronizar con iPass»; canje
   de una entrada por manilla (con su tipo y crédito), entrada repetida, de otro evento y que no existe.
+- `tiposEntrada`, el 6/12/2026 en local con un receptor que verifica la firma como cashless: al marcar «Usa cashless»,
+  al agregar un precio y al borrarlo llegó el evento con la lista entera de tipos; la lista con la clave también la trae.
