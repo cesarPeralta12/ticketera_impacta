@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { DEFAULT_TIMEZONE, MAX_PRINT_BATCH, PRINT_SALE_METHODS, normalizeImageUrl, parseSerialRange, parseSessionTimes, slugify, type PrintSaleMethod } from "@ticketera/core";
+import { DEFAULT_TIMEZONE, MAX_PRINT_BATCH, PRINT_SALE_METHODS, isUploadedEventImage, normalizeImageUrl, parseSerialRange, parseSessionTimes, slugify, type PrintSaleMethod } from "@ticketera/core";
 import {
   DomainError,
   createEventWithinLimit,
@@ -249,7 +249,7 @@ export async function createSmallEventAction(_prev: FormState, formData: FormDat
   const category = form.category as EventCategory;
   // La foto hace que se vea bien en la web (si pegan el enlace de Google Imágenes, se guarda la imagen real).
   const image = form.imageUrl ? normalizeImageUrl(form.imageUrl) : null;
-  if (image && !/^https?:\/\//.test(image)) return { fieldErrors: { imageUrl: "La foto debe ser un enlace que empiece con http:// o https://" } };
+  if (image && !isUploadedEventImage(image) && !/^https?:\/\//.test(image)) return { fieldErrors: { imageUrl: "La foto debe ser un enlace que empiece con http:// o https://" } };
 
   let event;
   try {

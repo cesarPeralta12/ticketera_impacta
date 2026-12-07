@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { CATEGORY_LABEL } from "@ticketera/core";
-import { eventLimitMessage, getEventQuota } from "@ticketera/db";
+import { eventLimitMessage, getEventQuota, requireEnv } from "@ticketera/db";
 import { ActionForm } from "@/components/action-form";
 import { createSmallEventAction } from "@/lib/actions/printed";
 import { ROLES, allowedCategories, isNightlife, requireStaff } from "@/lib/session";
@@ -114,7 +114,7 @@ export default async function SmallEventPage() {
             </span>
           </label>
           <div className="sm:col-span-2">
-            <ImageUrlField label="Foto (opcional, para la web)" placeholder="https://… (pega el enlace de la imagen)" />
+            <ImageUrlField label="Foto (opcional, para la web)" placeholder="https://… (pega el enlace de la imagen)" webBase={requireEnv("WEB_URL")} />
           </div>
           <label className="label sm:col-span-2">
             Descripción (opcional)

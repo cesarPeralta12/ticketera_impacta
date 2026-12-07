@@ -5,8 +5,23 @@
 export const EVENT_IMAGE_MAX_SIDE = 1600;
 export const EVENT_IMAGE_MAX_BYTES = 900_000;
 
-/** Dirección pública (en el sitio) de una foto de evento subida. */
+/**
+ * Dirección de una foto de evento subida, sin dominio: así queda en `Event.imageUrl`. La web la pide a su propio sitio y
+ * sigue andando aunque cambie el dominio (con la dirección completa, las fotos se rompieron al pasar a otro).
+ */
 export const eventImagePath = (id: string) => `/imagenes/${id}`;
+
+/** ¿Es la dirección de una foto subida desde el panel (`/imagenes/<id>`)? */
+export const isUploadedEventImage = (value: string) => /^\/imagenes\/[a-z0-9]+$/.test(value);
+
+/**
+ * Dirección que un navegador puede abrir desde cualquier sitio: una foto subida se pide a la web (`base` = WEB_URL; el
+ * panel vive en otro dominio); un enlace pegado queda igual.
+ */
+export function eventImageSrc(value: string | null | undefined, base: string): string | null {
+  if (!value) return null;
+  return isUploadedEventImage(value) ? `${base.replace(/\/+$/, "")}${value}` : value;
+}
 
 /** Tipo real de la foto por sus primeros bytes (no por la extensión): JPG, PNG o WebP; null si no es una de esas. */
 export function eventImageType(bytes: Uint8Array): "image/jpeg" | "image/png" | "image/webp" | null {

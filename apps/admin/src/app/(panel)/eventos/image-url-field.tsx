@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { EVENT_IMAGE_MAX_BYTES, EVENT_IMAGE_MAX_SIDE, normalizeImageUrl } from "@ticketera/core";
+import { EVENT_IMAGE_MAX_BYTES, EVENT_IMAGE_MAX_SIDE, eventImageSrc, normalizeImageUrl } from "@ticketera/core";
 import { useReadOnly } from "@/components/read-only";
 import { uploadEventImageAction } from "@/lib/actions/event-images";
 
@@ -30,14 +30,18 @@ async function shrinkImage(file: File): Promise<Blob> {
 
 /**
  * Campo de imagen con vista previa: se pega el enlace de una foto o se sube un archivo (queda guardado en iPass y el
- * campo toma su dirección). Así se nota al instante si la URL no es una foto.
+ * campo toma su ruta en la web, `/imagenes/<id>`, sin dominio). Así se nota al instante si la URL no es una foto.
+ * `webBase` es la dirección de la web (WEB_URL): el panel vive en otro dominio y la vista previa de una foto subida se
+ * pide allá.
  */
 export function ImageUrlField({
   defaultValue,
+  webBase,
   label = "Imagen",
   placeholder = "https://… (clic derecho sobre la foto → Copiar dirección de imagen)",
 }: {
   defaultValue?: string | null;
+  webBase: string;
   label?: string;
   placeholder?: string;
 }) {
@@ -45,20 +49,26 @@ export function ImageUrlField({
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [uploaded, setUploaded] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const readOnly = useReadOnly();
-  const src = value.trim() ? normalizeImageUrl(value) : "";
-  const fixed = src && src !== value.trim();
+  const normalized = value.trim() ? normalizeImageUrl(value) : "";
+  const fixed = normalized && normalized !== value.trim();
+  const src = eventImageSrc(normalized, webBase) ?? "";
 
   async function upload(file: File) {
     setUploadError(null);
+    setUploaded(false);
     setUploading(true);
     try {
       const fd = new FormData();
       fd.set("image", await shrinkImage(file), "foto.jpg");
       const result = await uploadEventImageAction(fd);
       if ("error" in result) setUploadError(result.error);
-      else setValue(result.url);
+      else {
+        setValue(result.url);
+        setUploaded(true);
+      }
     } catch {
       setUploadError("No se pudo leer esa foto: prueba con un JPG o PNG.");
     } finally {
@@ -74,10 +84,16 @@ export function ImageUrlField({
         <input
           id="imageUrl"
           name="imageUrl"
-          type="url"
+          // Texto y no `url`: una foto subida queda como /imagenes/<id> y el navegador no dejaría guardar el formulario.
+          type="text"
+          inputMode="url"
+          autoComplete="off"
           placeholder={placeholder}
           value={value}
-          onChange={(e) => setValue(e.target.value)}
+          onChange={(e) => {
+            setValue(e.target.value);
+            setUploaded(false);
+          }}
           className="field min-w-0 flex-1"
         />
         {/* Sin `name`: el archivo no viaja con el formulario del evento, se sube aparte y queda su dirección arriba. */}
@@ -102,6 +118,9 @@ export function ImageUrlField({
       </div>
       <p className="text-xs text-[var(--ink-dim)]">Pega el enlace de una foto o sube una desde tu computadora o celular (JPG, PNG o WebP).</p>
       {uploadError && <p className="text-xs text-[var(--danger)]">{uploadError}</p>}
+      {uploaded && (
+        <p className="text-xs text-[var(--accent)]">Foto subida. Se verá en la web cuando guardes el formulario.</p>
+      )}
       {src && (
         <div className="mt-1 flex items-start gap-3">
           {failedSrc === src ? (

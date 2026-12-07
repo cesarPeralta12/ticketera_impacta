@@ -1,5 +1,5 @@
 import { CATEGORY_LABEL, DEFAULT_REFUND_POLICY, MIN_AGE_OPTIONS } from "@ticketera/core";
-import { EventCategory } from "@ticketera/db";
+import { EventCategory, requireEnv } from "@ticketera/db";
 import { MODE_LABEL } from "@/lib/labels";
 import { ImageUrlField } from "./image-url-field";
 
@@ -57,7 +57,7 @@ export function EventFields({
             ))}
           </select>
         </label>
-        <ImageUrlField defaultValue={defaults?.imageUrl} />
+        <ImageUrlField defaultValue={defaults?.imageUrl} webBase={requireEnv("WEB_URL")} />
       </div>
       <div className="grid gap-4 sm:grid-cols-2">
         <label className="label">

@@ -1336,8 +1336,9 @@ model PrintSettlement {
 }
 
 /// Foto de un evento subida desde el panel (en vez de pegar un enlace). El sitio la sirve en /imagenes/<id> y el evento
-/// guarda esa dirección en `imageUrl`: todo lo que ya muestra la portada sigue igual. Nunca se modifica (cada subida es
-/// una foto nueva), así se puede guardar en caché para siempre.
+/// guarda esa ruta, sin dominio, en `imageUrl`: la web la pide a su propio sitio (así no se rompe si cambia el dominio) y
+/// el panel le antepone WEB_URL para mostrarla. Nunca se modifica (cada subida es una foto nueva), así se puede guardar
+/// en caché para siempre.
 model EventImage {
   id             String   @id @default(cuid())
   organizationId String

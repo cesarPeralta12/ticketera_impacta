@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { connection } from "next/server";
-import { CATEGORY_LABEL, DEFAULT_TIMEZONE, formatDateTime, formatMoney } from "@ticketera/core";
-import { prisma } from "@ticketera/db";
+import { CATEGORY_LABEL, DEFAULT_TIMEZONE, eventImageSrc, formatDateTime, formatMoney } from "@ticketera/core";
+import { prisma, requireEnv } from "@ticketera/db";
 import { ActionForm } from "@/components/action-form";
 import { approveEventAction, enterOrganizationAction, rejectEventAction } from "@/lib/actions/platform";
 import { MODE_LABEL } from "@/lib/labels";
@@ -52,8 +52,8 @@ export default async function ApprovalsPage({ searchParams }: { searchParams: Pr
         <article key={event.id} className="card overflow-hidden">
           <div className="flex flex-wrap gap-5 p-5">
             {event.imageUrl && (
-              // eslint-disable-next-line @next/next/no-img-element -- imagen externa cargada por el organizador
-              <img src={event.imageUrl} alt="" className="h-28 w-44 rounded-md object-cover" />
+              // eslint-disable-next-line @next/next/no-img-element -- imagen externa o subida (esta, en la web)
+              <img src={eventImageSrc(event.imageUrl, requireEnv("WEB_URL")) ?? ""} alt="" className="h-28 w-44 rounded-md object-cover" />
             )}
             <div className="min-w-0 flex-1">
               <p className="eyebrow">{event.organization.name}</p>

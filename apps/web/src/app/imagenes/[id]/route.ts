@@ -3,7 +3,7 @@ import { prisma } from "@ticketera/db";
 type Props = { params: Promise<{ id: string }> };
 
 /**
- * Foto de un evento subida desde el panel (la dirección que queda en `imageUrl`). Cada subida es una foto nueva y nunca
+ * Foto de un evento subida desde el panel (`imageUrl` guarda esta ruta, sin dominio). Cada subida es una foto nueva y nunca
  * cambia, así que el navegador la guarda en caché para siempre. Solo hay JPG, PNG o WebP (el panel no acepta SVG, que
  * podría llevar código).
  */

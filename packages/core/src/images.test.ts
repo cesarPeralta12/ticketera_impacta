@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { eventImagePath, eventImageType, normalizeImageUrl } from "./images";
+import { eventImagePath, eventImageSrc, eventImageType, isUploadedEventImage, normalizeImageUrl } from "./images";
 
 describe("normalizeImageUrl", () => {
   it("extrae la imagen real de un enlace de Google Imágenes", () => {
@@ -41,7 +41,29 @@ describe("fotos de eventos subidas", () => {
     expect(eventImageType(new Uint8Array())).toBeNull();
   });
 
-  it("su dirección en el sitio", () => {
+  it("su dirección en el sitio, sin dominio", () => {
     expect(eventImagePath("abc123")).toBe("/imagenes/abc123");
+  });
+
+  it("se reconoce solo la ruta de una foto subida", () => {
+    expect(isUploadedEventImage("/imagenes/cmwgmk6br000k0rnu7f50az25")).toBe(true);
+    expect(isUploadedEventImage(eventImagePath("abc123"))).toBe(true);
+    expect(isUploadedEventImage("https://x.com/imagenes/abc")).toBe(false);
+    expect(isUploadedEventImage("/imagenes/")).toBe(false);
+    expect(isUploadedEventImage("/imagenes/abc/otra")).toBe(false);
+    expect(isUploadedEventImage("/imagenes/ABC")).toBe(false);
+  });
+
+  it("para mostrarla desde otro sitio se le pone el de la web; un enlace pegado queda igual", () => {
+    expect(eventImageSrc("/imagenes/abc", "https://sitio.com/")).toBe("https://sitio.com/imagenes/abc");
+    expect(eventImageSrc("/imagenes/abc", "https://sitio.com")).toBe("https://sitio.com/imagenes/abc");
+    expect(eventImageSrc("https://i.com/foto.jpg", "https://sitio.com")).toBe("https://i.com/foto.jpg");
+    expect(eventImageSrc("https://viejo.com/imagenes/abc", "https://sitio.com")).toBe("https://viejo.com/imagenes/abc");
+    expect(eventImageSrc(null, "https://sitio.com")).toBeNull();
+    expect(eventImageSrc("", "https://sitio.com")).toBeNull();
+  });
+
+  it("normalizeImageUrl deja la ruta de una foto subida como está", () => {
+    expect(normalizeImageUrl(" /imagenes/abc ")).toBe("/imagenes/abc");
   });
 });

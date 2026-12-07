@@ -11,6 +11,7 @@ import {
   isTablesLayout,
   isWholeTablesLayout,
   isTimeOfDay,
+  isUploadedEventImage,
   normalizeImageUrl,
   parseExtraOptions,
   parseProgram,
@@ -51,11 +52,15 @@ const eventSchema = z.object({
   title: z.string({ error: "Ingresa un título." }).min(3, "El título es muy corto.").max(120),
   description: z.string().max(5000).optional(),
   category: z.enum(Object.values(EventCategory) as [EventCategory, ...EventCategory[]]),
-  // Si pegan el enlace de la página de Google/Bing Imágenes, se guarda la imagen real.
+  // Si pegan el enlace de la página de Google/Bing Imágenes, se guarda la imagen real. Una foto subida queda como su
+  // ruta en el sitio (/imagenes/<id>), sin dominio.
   imageUrl: z
     .string()
     .transform(normalizeImageUrl)
-    .pipe(z.url({ protocol: /^https?$/, error: "La imagen debe ser una URL que empiece con http:// o https://" }))
+    .refine(
+      (v) => isUploadedEventImage(v) || z.url({ protocol: /^https?$/ }).safeParse(v).success,
+      "La imagen debe ser una URL que empiece con http:// o https://",
+    )
     .optional(),
   mode: z.enum(Object.values(EventMode) as [EventMode, ...EventMode[]]).default("TICKETING"),
   clientId: z.string().optional(),
