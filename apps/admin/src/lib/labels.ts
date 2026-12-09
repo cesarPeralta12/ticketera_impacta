@@ -1,4 +1,4 @@
-import { isSeatedTablesLayout, isTablesLayout, isWholeTablesLayout } from "@ticketera/core";
+import { isSeatedTablesLayout, isTablesLayout, isWholeTablesLayout, sessionNoun } from "@ticketera/core";
 
 /** Etiquetas de estado del panel. */
 export const EVENT_STATUS = {
@@ -29,6 +29,19 @@ export const ROLE_LABEL = {
 } as const;
 
 export const MODE_LABEL = { TICKETING: "Venta de entradas", GUEST_LIST: "Lista de invitados" } as const;
+
+/**
+ * Por qué un evento publicado no se ve en la web, o null si se ve. El evento no vence: vencen sus funciones. La web
+ * lista un evento mientras le quede al menos una función a la venta (`onlineOnSaleWhere`), así que `sessionsOnSale`
+ * se cuenta con esa misma regla. Los de lista de invitados nunca se muestran: se entra solo con invitación.
+ */
+export function offWebLabel(event: { status: string; mode: string; category: string }, sessionsOnSale: number): string | null {
+  if (event.status !== "PUBLISHED") return null;
+  if (event.mode === "GUEST_LIST") return "Solo con invitación (no se muestra en la web)";
+  return sessionsOnSale === 0 ? `Sin ${sessionNoun(event.category).many} (retirado de la web)` : null;
+}
+
+export const OFF_WEB_BADGE = "bg-[var(--surface-2)] text-[var(--ink-muted)]";
 
 export const CHANNEL_LABEL = { ONLINE: "Online", POS: "Boletería", GUEST: "Invitaciones", PRINTED: "Impresas", IMPORT: "Importadas", PROMOTER: "Promotores" } as const;
 

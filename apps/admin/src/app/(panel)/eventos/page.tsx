@@ -2,10 +2,10 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { connection } from "next/server";
 import { CATEGORY_COLOR, CATEGORY_LABEL, formatDateTime, sellableCapacity } from "@ticketera/core";
-import { EventCategory, EventStatus, prisma } from "@ticketera/db";
+import { EventCategory, EventStatus, onlineOnSaleWhere, prisma } from "@ticketera/db";
 import { FilterForm } from "@/components/filter-form";
 import { PAGE_SIZE, Pager, pageFrom } from "@/components/pager";
-import { EVENT_STATUS } from "@/lib/labels";
+import { EVENT_STATUS, OFF_WEB_BADGE, offWebLabel } from "@/lib/labels";
 import { enterOrganizationAction } from "@/lib/actions/platform";
 import { ROLES, isGlobalView, isNightlife, requireStaff } from "@/lib/session";
 import { Help } from "@/components/help";
@@ -31,6 +31,8 @@ export default async function EventsPage({ searchParams }: Props) {
     ...(from || to ? { sessions: { some: { cancelledAt: null, startsAt: { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) } } } } : {}),
   };
   const filtered = Boolean(q || status || category || from || to || sp.org);
+  // Funciones que la web todavía vende: sin ninguna, el evento publicado deja de verse en la web.
+  const onSaleCount = { _count: { select: { sessions: { where: { cancelledAt: null, ...onlineOnSaleWhere(new Date()) } } } } };
   const organizations = isGlobalView(staff) ? await prisma.organization.findMany({ where: { isPlatform: false }, orderBy: { name: "asc" }, select: { id: true, name: true } }) : [];
 
   const ownWhere = { organizationId: staff.organization.id, ...filters, ...(q ? { title: { contains: q, mode: "insensitive" as const } } : {}) };
@@ -51,6 +53,7 @@ export default async function EventsPage({ searchParams }: Props) {
           _count: { select: { tickets: { where: { status: { in: ["VALID", "USED"] } } } } },
         },
       },
+      ...onSaleCount,
     },
   });
   // Impacta ve también los eventos de todos los organizadores (para abrirlos, entra en el organizador).
@@ -75,6 +78,7 @@ export default async function EventsPage({ searchParams }: Props) {
             take: 1,
             include: { venue: { select: { name: true, timezone: true } } },
           },
+          ...onSaleCount,
         },
       })
     : [];
@@ -187,6 +191,7 @@ export default async function EventsPage({ searchParams }: Props) {
             const capacity = event.sessions.reduce((sum, s) => sum + sellableCapacity(s.ticketTypes), 0);
             const sold = event.sessions.reduce((sum, s) => sum + s._count.tickets, 0);
             const status = EVENT_STATUS[event.status];
+            const offWeb = offWebLabel(event, event._count.sessions);
             const color = CATEGORY_COLOR[event.category] ?? CATEGORY_COLOR.OTRO;
             const percent = capacity > 0 ? Math.min(100, Math.round((sold / capacity) * 100)) : 0;
             return (
@@ -196,10 +201,11 @@ export default async function EventsPage({ searchParams }: Props) {
                   style={{ borderLeft: `4px solid ${color}` }}
                   className="card flex flex-wrap items-center justify-between gap-4 px-5 py-4"
                 >
-                  <div>
-                    <div className="flex items-center gap-2.5">
+                  <div className="min-w-0 flex-1 basis-72">
+                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                       <span className="font-medium">{event.title}</span>
                       <span className={`badge ${status.className}`}>{status.text}</span>
+                      {offWeb && <span className={`badge ${OFF_WEB_BADGE}`}>{offWeb}</span>}
                       {event.small && <span className="badge badge-highlight">Pequeño</span>}
                     </div>
                     <p className="mt-0.5 flex items-center gap-1.5 text-sm text-[var(--ink-muted)]">
@@ -244,6 +250,7 @@ export default async function EventsPage({ searchParams }: Props) {
                   {others.map((event) => {
                     const first = event.sessions[0];
                     const status = EVENT_STATUS[event.status];
+                    const offWeb = offWebLabel(event, event._count.sessions);
                     return (
                       <tr key={event.id}>
                         <td className="px-5 py-3">
@@ -254,7 +261,10 @@ export default async function EventsPage({ searchParams }: Props) {
                           </p>
                         </td>
                         <td className="px-5 py-3">
-                          <span className={`badge ${status.className}`}>{status.text}</span>
+                          <span className="flex flex-wrap gap-1.5">
+                            <span className={`badge ${status.className}`}>{status.text}</span>
+                            {offWeb && <span className={`badge ${OFF_WEB_BADGE}`}>{offWeb}</span>}
+                          </span>
                         </td>
                         <td className="px-5 py-3 text-right">
                           <form action={enterOrganizationAction}>

@@ -15,7 +15,7 @@ import {
   suggestedTimes,
   utcToZonedInput,
 } from "@ticketera/core";
-import { clientAccessOpen, defaultClientAccessUntil, eventFootprint, getEventReport, hasHistory, listPromoAssets, prisma } from "@ticketera/db";
+import { clientAccessOpen, defaultClientAccessUntil, eventFootprint, getEventReport, hasHistory, listPromoAssets, onlineOnSaleWhere, prisma } from "@ticketera/db";
 import { ActionForm } from "@/components/action-form";
 import { EventChecklist } from "@/components/event-checklist";
 import { EventReport } from "@/components/event-report";
@@ -32,7 +32,7 @@ import {
 } from "@/lib/actions/events";
 import { SessionTimesFields } from "@/components/session-times-fields";
 import { eventChecks } from "@/lib/event-checklist";
-import { EVENT_STATUS, MODE_LABEL } from "@/lib/labels";
+import { EVENT_STATUS, MODE_LABEL, OFF_WEB_BADGE, offWebLabel } from "@/lib/labels";
 import { buyerPreviewUrl } from "@/lib/preview";
 import { ROLES, allowedCategories, requireStaff } from "@/lib/session";
 import { venueChoices } from "@/lib/venue-choices";
@@ -68,6 +68,8 @@ export default async function EventDetailPage({ params, searchParams }: Props) {
           _count: { select: { tickets: { where: { status: { in: ["VALID", "USED"] } } } } },
         },
       },
+      // Funciones que la web todavía vende: sin ninguna, el evento publicado deja de verse en la web.
+      _count: { select: { sessions: { where: { cancelledAt: null, ...onlineOnSaleWhere(new Date()) } } } },
     },
   });
   if (!event) notFound();
@@ -94,6 +96,7 @@ export default async function EventDetailPage({ params, searchParams }: Props) {
       ].filter((x): x is string => Boolean(x))
     : [];
   const status = EVENT_STATUS[event.status];
+  const offWeb = offWebLabel(event, event._count.sessions);
   const guestList = event.mode === "GUEST_LIST";
   const ready = event.sessions.length > 0 && event.sessions.every((s) => s.ticketTypes.length > 0);
   const tz = event.sessions[0]?.venue.timezone ?? DEFAULT_TIMEZONE;
@@ -161,6 +164,7 @@ export default async function EventDetailPage({ params, searchParams }: Props) {
             Reporte
           </Link>
           <span className={`badge ${status.className}`}>{status.text}</span>
+          {offWeb && <span className={`badge ${OFF_WEB_BADGE}`}>{offWeb}</span>}
         </div>
       </div>
 
@@ -546,7 +550,9 @@ export default async function EventDetailPage({ params, searchParams }: Props) {
                 <p className="text-sm text-[var(--ink-muted)]">
                   {guestList
                     ? "El evento está activo. Con lista de invitados no aparece en el sitio público: se entra solo con invitación."
-                    : "El evento está a la venta en el sitio público."}
+                    : offWeb
+                      ? `El evento sigue publicado, pero ya no le quedan ${noun.many} a la venta (pasaron o cerró su venta online): no se muestra en el sitio público. Vuelve a aparecer si le agregas ${noun.a} nueva.`
+                      : "El evento está a la venta en el sitio público."}
                 </p>
                 <button type="submit" className="btn w-fit">
                   Pasar a borrador
