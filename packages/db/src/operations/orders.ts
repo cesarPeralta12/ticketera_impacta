@@ -233,6 +233,10 @@ export async function createPendingOrder(
       if (session.event.mode === "GUEST_LIST") {
         throw new DomainError("NOT_ON_SALE", "Este evento es solo con lista de invitados: no tiene venta.");
       }
+      // Un evento de control no se vende por ningún canal: sus accesos se importan.
+      if (session.event.mode !== "TICKETING") {
+        throw new DomainError("NOT_ON_SALE", "Este evento no tiene venta.");
+      }
       const opens = [type.salesStartAt, session.salesStartAt].filter((d): d is Date => d !== null);
       const closes = [type.salesEndAt, session.salesEndAt].filter((d): d is Date => d !== null);
       if (opens.some((d) => d > now) || closes.some((d) => d <= now)) {

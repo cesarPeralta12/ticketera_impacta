@@ -14,6 +14,8 @@ import { notifyCashless } from "@/lib/cashless";
 async function guestEvent(staff: Staff, eventId: string) {
   const event = await visibleEvent(staff, eventId);
   if (!event) return null;
+  // Un evento de control no invita: sus accesos se importan con los códigos de afuera.
+  if (event.mode === "CONTROL") return null;
   if (!can(staff, ROLES.manage) && event.mode !== "GUEST_LIST") return null;
   return event;
 }

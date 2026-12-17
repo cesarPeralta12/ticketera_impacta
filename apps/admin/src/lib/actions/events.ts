@@ -90,8 +90,23 @@ const eventSchema = z.object({
   contactEmail: z.email("Correo de consultas inválido.").max(120).optional(),
 });
 
+/**
+ * Un evento de control (privado, solo iPass) no se vende ni sale en la web: no transfiere entradas, no va en «Otros
+ * eventos» ni pasa a cashless.
+ */
+function controlData(data: z.infer<typeof eventSchema>) {
+  return data.mode === "CONTROL" ? { ...data, transfersEnabled: false, small: false, cashless: false } : data;
+}
+
+/** Solo iPass crea eventos de control (o deja como está uno que ya lo es). */
+function controlModeError(staff: { platform: boolean }, mode: string, current?: string) {
+  if (mode === "CONTROL" && !staff.platform && current !== "CONTROL") return { fieldErrors: { mode: "Solo iPass crea eventos de control." } };
+  return null;
+}
+
 /** Los campos opcionales que se dejaron vacíos se guardan vacíos (null), para poder borrarlos. */
-function eventData(data: z.infer<typeof eventSchema>) {
+function eventData(input: z.infer<typeof eventSchema>) {
+  const data = controlData(input);
   return {
     ...data,
     // «Usa cashless» lo decide cada acción (solo iPass la cambia): undefined = no se toca.
@@ -135,8 +150,11 @@ export async function createEventAction(_prev: FormState, formData: FormData): P
   const parsed = eventSchema.safeParse(formObject(formData));
   if (!parsed.success) return zodErrors(parsed.error);
   if (!allowedCategories(staff).includes(parsed.data.category)) return { fieldErrors: { category: "Categoría no disponible para este organizador." } };
+  const modeError = controlModeError(staff, parsed.data.mode);
+  if (modeError) return modeError;
   const client = await checkClient(staff.organization.id, parsed.data.clientId);
   if (!client.ok) return { fieldErrors: { clientId: "Cliente no encontrado." } };
+  const control = parsed.data.mode === "CONTROL";
 
   let event;
   try {
@@ -146,8 +164,10 @@ export async function createEventAction(_prev: FormState, formData: FormData): P
         organizationId: staff.organization.id,
         slug: await uniqueSlug(parsed.data.title),
         ...eventData(parsed.data),
-        cashless: staff.platform && parsed.data.cashless,
+        cashless: staff.platform && !control && parsed.data.cashless,
         clientId: client.clientId,
+        // El reporte de accesos le llega a quien lo creó; en «Reporte de accesos» se agregan o cambian los correos.
+        ...(control ? { accessReportEmails: [staff.email.toLowerCase()] } : {}),
       },
       { ignoreLimit: staff.platform },
     );
@@ -168,10 +188,12 @@ export async function updateEventAction(_prev: FormState, formData: FormData): P
   const parsed = eventSchema.safeParse(formObject(formData));
   if (!parsed.success) return zodErrors(parsed.error);
   if (!allowedCategories(staff).includes(parsed.data.category)) return { fieldErrors: { category: "Categoría no disponible para este organizador." } };
+  const modeError = controlModeError(staff, parsed.data.mode, event.mode);
+  if (modeError) return modeError;
   const client = await checkClient(staff.organization.id, parsed.data.clientId);
   if (!client.ok) return { fieldErrors: { clientId: "Cliente no encontrado." } };
   if (parsed.data.mode !== event.mode) {
-    // Cambiar de venta a invitados (o al revés) con entradas emitidas mezclaría los dos flujos.
+    // Cambiar de venta a invitados o a control (o al revés) con entradas emitidas mezclaría los flujos.
     const issued = await prisma.ticket.count({ where: { session: { eventId: event.id }, status: { in: ["VALID", "USED"] } } });
     if (issued > 0) {
       return { fieldErrors: { mode: `No se puede cambiar la modalidad: el evento ya tiene ${issued} entrada(s) emitida(s).` } };
@@ -182,7 +204,9 @@ export async function updateEventAction(_prev: FormState, formData: FormData): P
     where: { id: event.id },
     data: {
       ...eventData(parsed.data),
-      ...(staff.platform ? { cashless: parsed.data.cashless } : {}),
+      ...(staff.platform ? { cashless: parsed.data.mode !== "CONTROL" && parsed.data.cashless } : {}),
+      // Pasó a ser de control: el reporte le llega a quien hizo el cambio si todavía no tenía correos.
+      ...(parsed.data.mode === "CONTROL" && event.accessReportEmails.length === 0 ? { accessReportEmails: [staff.email.toLowerCase()] } : {}),
       clientId: client.clientId,
       // Sin cliente no hay espacio de cliente que mantener abierto.
       ...(client.clientId ? {} : { clientAccessEnabled: false, clientAccessUntil: null }),
@@ -203,6 +227,7 @@ export async function publishEventAction(_prev: FormState, formData: FormData): 
   const staff = await requireEditor();
   const event = await ownedEvent(staff.organization.id, String(formData.get("eventId")));
   if (!event) return { error: "Evento no encontrado." };
+  if (event.mode === "CONTROL" && !staff.platform) return { error: "Un evento de control lo activa iPass." };
 
   if (!staff.platform) {
     try {
@@ -546,6 +571,8 @@ export async function addTicketTypeAction(_prev: FormState, formData: FormData):
     include: { _count: { select: { seats: true } } },
   });
   if (!session || !section) return { error: "Función o sección no encontrada." };
+  // Un evento de control no tiene precios: sus tipos de acceso se crean con «Agregar tipo de acceso».
+  if (session.event.mode === "CONTROL") return { error: "Este es un evento de control: crea un tipo de acceso (sin precio)." };
 
   // Mesa: una sola forma. El precio de una sección de mesas (Recintos → Mesas) es por mesa, con las personas de la
   // sección; las mesas no se arman dentro de una sección de pie ni por silla.

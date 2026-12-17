@@ -52,7 +52,7 @@ export async function createPhasesAction(_prev: FormState, formData: FormData): 
   });
   const section = await prisma.section.findFirst({ where: { id: data.sectionId, venueId: session?.venueId } });
   if (!session || !section) return { error: "Función o sección no encontrada." };
-  if (session.event.mode !== "TICKETING") return { error: "Las fases son para eventos con venta de entradas, no para listas de invitados." };
+  if (session.event.mode !== "TICKETING") return { error: "Las fases son solo para eventos con venta de entradas." };
   if (section.seatingMode !== "GENERAL_ADMISSION") {
     return { fieldErrors: { sectionId: `"${section.name}" tiene lugares numerados: las fases son para secciones generales (de pie o sin butaca fija).` } };
   }

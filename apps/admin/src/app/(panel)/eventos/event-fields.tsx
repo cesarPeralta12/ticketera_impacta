@@ -9,6 +9,8 @@ export function EventFields({
   clients,
   categories = Object.values(EventCategory),
   cashlessOption = false,
+  controlOption = false,
+  defaultMode,
 }: {
   defaults?: {
     title: string;
@@ -35,7 +37,13 @@ export function EventFields({
   categories?: EventCategory[];
   /** Mostrar «Usa cashless» (solo iPass la ve y la cambia). */
   cashlessOption?: boolean;
+  /** Ofrecer «Evento de control» (solo iPass). */
+  controlOption?: boolean;
+  /** Modalidad elegida de entrada en un evento nuevo (ej. desde «Nuevo evento de control»). */
+  defaultMode?: string;
 }) {
+  const mode = defaults?.mode ?? defaultMode ?? "TICKETING";
+  const control = mode === "CONTROL";
   return (
     <>
       <label className="label">
@@ -62,14 +70,24 @@ export function EventFields({
       <div className="grid gap-4 sm:grid-cols-2">
         <label className="label">
           Modalidad
-          <select name="mode" defaultValue={defaults?.mode ?? "TICKETING"} className="field">
+          <select name="mode" defaultValue={mode} className="field">
             <option value="TICKETING">{MODE_LABEL.TICKETING}</option>
             <option value="GUEST_LIST">{MODE_LABEL.GUEST_LIST}</option>
+            {(controlOption || control) && <option value="CONTROL">{MODE_LABEL.CONTROL} (solo iPass)</option>}
           </select>
           <span className="text-xs font-normal text-[var(--ink-dim)]">
             Con lista de invitados no hay venta: se cargan los invitados y cada uno recibe su QR.
+            {(controlOption || control) &&
+              " Un evento de control es privado: no se vende ni sale en la web, sus accesos se importan con los códigos que ya traen, solo los porteros asignados lo ven en la app y al terminar cada función llega el reporte de accesos por correo."}
           </span>
         </label>
+        {control ? (
+          <p className="rounded-md bg-[var(--surface-2)] px-3 py-2 text-xs text-[var(--ink-muted)] sm:col-span-2">
+            Evento de control: no se transfieren accesos, no aparece en «Otros eventos» y no pasa a cashless. Si cambias la modalidad, esas
+            opciones vuelven a aparecer al guardar.
+          </p>
+        ) : (
+          <>
         <label className="flex items-start gap-2 text-sm sm:col-span-2">
           <input type="checkbox" name="transfersEnabled" defaultChecked={defaults?.transfersEnabled ?? true} className="mt-1 h-4 w-4 accent-[var(--accent)]" />
           <span>
@@ -99,6 +117,8 @@ export function EventFields({
               </span>
             </span>
           </label>
+        )}
+          </>
         )}
         {clients && (
           <label className="label">

@@ -36,6 +36,10 @@ describe("importar con cualquier formato", () => {
     ]);
     expect(suggestMapping(columns)).toEqual({ code: 3, name: 0, document: 1, type: 2, amount: 4 });
 
+    // La plantilla de un evento de control: «Código de acceso*» y «Tipo de acceso*».
+    const control = summarizeColumns([["Código de acceso*", "Tipo de acceso*", "Nombre*", "Carnet"], ["ACR-001", "Prensa", "Ana Pérez", "4455667"]], 0);
+    expect(suggestMapping(control)).toEqual({ code: 0, type: 1, name: 2, document: 3 });
+
     // Sin un título reconocible, el código es la columna sin repetidos y sin espacios.
     const bare = [["A", "B"], ["Ana Pérez", "X1"], ["Luis Rojas", "X2"]];
     expect(suggestMapping(summarizeColumns(bare, 0)).code).toBe(1);

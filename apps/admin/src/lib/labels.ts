@@ -28,7 +28,10 @@ export const ROLE_LABEL = {
   BAR: "Barra (lee QR de consumo)",
 } as const;
 
-export const MODE_LABEL = { TICKETING: "Venta de entradas", GUEST_LIST: "Lista de invitados" } as const;
+export const MODE_LABEL = { TICKETING: "Venta de entradas", GUEST_LIST: "Lista de invitados", CONTROL: "Evento de control" } as const;
+
+/** Distintivo de un evento de control (privado, solo iPass): se ve en la lista y en la página del evento. */
+export const CONTROL_BADGE = "bg-[var(--ink)] text-[var(--surface)]";
 
 /**
  * Por qué un evento publicado no se ve en la web, o null si se ve. El evento no vence: vencen sus funciones. La web
@@ -37,6 +40,8 @@ export const MODE_LABEL = { TICKETING: "Venta de entradas", GUEST_LIST: "Lista d
  */
 export function offWebLabel(event: { status: string; mode: string; category: string }, sessionsOnSale: number): string | null {
   if (event.status !== "PUBLISHED") return null;
+  // Un evento de control nunca está en la web: ya lo dice su distintivo.
+  if (event.mode === "CONTROL") return null;
   if (event.mode === "GUEST_LIST") return "Solo con invitación (no se muestra en la web)";
   return sessionsOnSale === 0 ? `Sin ${sessionNoun(event.category).many} (retirado de la web)` : null;
 }

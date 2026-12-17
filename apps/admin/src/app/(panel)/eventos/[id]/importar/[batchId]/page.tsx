@@ -32,6 +32,9 @@ export default async function ImportBatchPage({ params }: Props) {
   const currency = staff.organization.currency;
   const status = IMPORT_STATUS[batch.status];
   const editable = !staff.readOnly;
+  // Evento de control: se cargan accesos con su código, sin cobro y sin enviar nada a nadie.
+  const control = event.mode === "CONTROL";
+  const noun = control ? { one: "acceso", many: "accesos", Many: "Accesos", type: "Tipo de acceso" } : { one: "entrada", many: "entradas", Many: "Entradas", type: "Tipo de entrada" };
 
   // Resumen por función y tipo de entrada.
   const byType = new Map<string, { label: string; rows: number; tickets: number; amount: number }>();
@@ -76,7 +79,7 @@ export default async function ImportBatchPage({ params }: Props) {
     <div className="max-w-5xl space-y-6">
       <div>
         <Link href={`/eventos/${event.id}/importar`} className="text-sm text-[var(--ink-dim)] hover:text-[var(--ink)]">
-          ← Importar entradas · {event.title}
+          ← Importar {noun.many} · {event.title}
         </Link>
         <div className="mt-1 flex flex-wrap items-center gap-3">
           <h1 className="text-2xl font-semibold tracking-tight">{batch.fileName}</h1>
@@ -88,7 +91,13 @@ export default async function ImportBatchPage({ params }: Props) {
           {batch.undoneAt && ` · deshecho el ${formatDateTime(batch.undoneAt, timeZone)}`}
           {batch.sourceName && ` · origen: ${batch.sourceName}`}
         </p>
-        {external && (
+        {external && control && (
+          <p className="mt-2 rounded-md bg-[var(--info-soft)] px-3 py-2 text-sm text-[var(--info)]">
+            Cada acceso entra con el código del archivo. iPass no le envía nada a nadie. Los teléfonos de puerta necesitan la app{" "}
+            <strong>1.8.0</strong> o más nueva para leerlos.
+          </p>
+        )}
+        {external && !control && (
           <p className="mt-2 rounded-md bg-[var(--warn-soft)] px-3 py-2 text-sm text-[var(--warn)]">
             {withCode} entrada(s) traen el código de otro proveedor: en la puerta se leen con ese código y no se les envía otra entrada
             por correo (ya tienen la suya). Los teléfonos de puerta necesitan la app <strong>1.8.0</strong> o más nueva para leerlas.
@@ -100,7 +109,7 @@ export default async function ImportBatchPage({ params }: Props) {
         <Stat label="Filas en el archivo" value={batch.totalRows} />
         <Stat label="Listas para importar" value={batch.validRows} tone="ok" />
         <Stat label="Con error" value={batch.errors.length} tone={batch.errors.length ? "bad" : undefined} />
-        <Stat label="Entradas que emite" value={batch.ticketCount} />
+        <Stat label={control ? "Accesos que carga" : "Entradas que emite"} value={batch.ticketCount} />
       </dl>
 
       {batch.status === "DRAFT" && (
@@ -109,7 +118,7 @@ export default async function ImportBatchPage({ params }: Props) {
             <section className="card space-y-3 border-[var(--danger)]/40 p-6">
               <h2 className="eyebrow text-[var(--danger)]">Filas con error ({batch.errors.length})</h2>
               <p className="text-sm text-[var(--ink-muted)]">
-                Corrígelas en el Excel y vuelve a subirlo, o confirma dejándolas fuera (se importan solo las filas listas).
+                Corrígelas en el Excel y vuelve a subirlo: mientras haya una fila con error no se importa ninguna.
               </p>
               <IssueTable issues={batch.errors} />
             </section>
@@ -146,10 +155,10 @@ export default async function ImportBatchPage({ params }: Props) {
               <table className="w-full text-sm">
                 <thead className="text-left text-xs text-[var(--ink-dim)]">
                   <tr>
-                    <th className="py-1 font-normal">Tipo de entrada</th>
+                    <th className="py-1 font-normal">{noun.type}</th>
                     <th className="py-1 text-right font-normal">Filas</th>
-                    <th className="py-1 text-right font-normal">Entradas</th>
-                    <th className="py-1 text-right font-normal">Cobrado (declarado)</th>
+                    <th className="py-1 text-right font-normal">{noun.Many}</th>
+                    {!control && <th className="py-1 text-right font-normal">Cobrado (declarado)</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border)]">
@@ -158,7 +167,7 @@ export default async function ImportBatchPage({ params }: Props) {
                       <td className="py-2">{line.label}</td>
                       <td className="py-2 text-right font-mono">{line.rows}</td>
                       <td className="py-2 text-right font-mono">{line.tickets}</td>
-                      <td className="py-2 text-right font-mono">{formatMoney(line.amount, currency)}</td>
+                      {!control && <td className="py-2 text-right font-mono">{formatMoney(line.amount, currency)}</td>}
                     </tr>
                   ))}
                 </tbody>
@@ -178,7 +187,7 @@ export default async function ImportBatchPage({ params }: Props) {
                         <th className="py-1 font-normal">Correo</th>
                         <th className="py-1 font-normal">Tipo</th>
                         <th className="py-1 font-normal">Butaca o mesa</th>
-                        <th className="py-1 text-right font-normal">Monto</th>
+                        {!control && <th className="py-1 text-right font-normal">Monto</th>}
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[var(--border)]">
@@ -191,7 +200,7 @@ export default async function ImportBatchPage({ params }: Props) {
                           <td className="py-1.5">{r.email ?? "—"}</td>
                           <td className="py-1.5">{r.typeName}</td>
                           <td className="py-1.5">{r.place ?? "—"}</td>
-                          <td className="py-1.5 text-right font-mono">{formatMoney(r.amount, currency)}</td>
+                          {!control && <td className="py-1.5 text-right font-mono">{formatMoney(r.amount, currency)}</td>}
                         </tr>
                       ))}
                     </tbody>
@@ -224,8 +233,8 @@ export default async function ImportBatchPage({ params }: Props) {
                 // Con errores no se emite nada (ni las filas buenas): se corrige el Excel y se sube de nuevo.
                 <div className="flex flex-col gap-3">
                   <p className="text-sm text-[var(--danger)]">
-                    Hay {batch.errors.length} fila(s) con error. No se emite ninguna entrada hasta que el archivo esté
-                    sin errores: corrígelas en el Excel y vuelve a subirlo.
+                    Hay {batch.errors.length} fila(s) con error. {control ? "No se carga ningún acceso" : "No se emite ninguna entrada"} hasta que
+                    el archivo esté sin errores: corrígelas en el Excel y vuelve a subirlo.
                   </p>
                   <Link href={`/eventos/${event.id}/importar`} className="btn btn-primary w-fit">
                     Subir el archivo corregido
@@ -235,11 +244,12 @@ export default async function ImportBatchPage({ params }: Props) {
                 <ActionForm action={confirmImportAction} className="flex flex-col gap-3">
                   <input type="hidden" name="batchId" value={batch.id} />
                   <button type="submit" disabled={batch.validRows === 0} className="btn btn-primary w-fit disabled:cursor-not-allowed disabled:opacity-50">
-                    Confirmar e importar {batch.ticketCount} entrada(s)
+                    {control ? `Confirmar y cargar ${batch.ticketCount} acceso(s)` : `Confirmar e importar ${batch.ticketCount} entrada(s)`}
                   </button>
                   <p className="text-xs text-[var(--ink-dim)]">
-                    Se emiten todas juntas o ninguna. Ocupan cupo y suman {formatMoney(declared, currency)} al reporte (lo
-                    declarado como cobrado).
+                    {control
+                      ? "Se cargan todos juntos o ninguno. El cupo de cada tipo de acceso queda igual a lo cargado. Para que los porteros los lean, descargan la función en la app."
+                      : `Se emiten todas juntas o ninguna. Ocupan cupo y suman ${formatMoney(declared, currency)} al reporte (lo declarado como cobrado).`}
                   </p>
                 </ActionForm>
               )}
@@ -257,14 +267,26 @@ export default async function ImportBatchPage({ params }: Props) {
       {(batch.status === "CONFIRMED" || batch.status === "UNDONE") && (
         <>
           <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <Stat label="Válidas" value={summary.tickets.valid} tone="ok" />
+            <Stat label={control ? "Sin usar" : "Válidas"} value={summary.tickets.valid} tone="ok" />
             <Stat label="Ya entraron" value={summary.tickets.used} />
-            <Stat label="Anuladas" value={summary.tickets.cancelled} tone={summary.tickets.cancelled ? "bad" : undefined} />
-            <Stat label="Cobrado (declarado)" value={formatMoney(summary.revenue, currency)} />
+            <Stat label={control ? "Anulados" : "Anuladas"} value={summary.tickets.cancelled} tone={summary.tickets.cancelled ? "bad" : undefined} />
+            {!control && <Stat label="Cobrado (declarado)" value={formatMoney(summary.revenue, currency)} />}
           </dl>
 
           {batch.status === "CONFIRMED" && editable && (
             <section className="card grid gap-6 p-6 md:grid-cols-2">
+              {control ? (
+                <div className="space-y-3">
+                  <h2 className="eyebrow">Qué sigue</h2>
+                  <p className="text-sm text-[var(--ink-muted)]">
+                    En un evento de control no se entrega nada: cada persona entra con el código que ya tiene. Revisa que cada función tenga
+                    sus porteros asignados y que el evento esté activo; el día del evento sigue los ingresos en el reporte.
+                  </p>
+                  <Link href={`/eventos/${event.id}/accesos`} className="btn btn-dark w-fit">
+                    Reporte de accesos
+                  </Link>
+                </div>
+              ) : (
               <div className="space-y-3">
                 <h2 className="eyebrow">Entregar las entradas</h2>
                 <form action="/imprimir" method="get" target="_blank" className="flex flex-wrap items-end gap-3">
@@ -300,15 +322,18 @@ export default async function ImportBatchPage({ params }: Props) {
                   </p>
                 </ActionForm>
               </div>
+              )}
               <ActionForm action={undoImportAction} className="space-y-3">
                 <h2 className="eyebrow text-[var(--danger)]">Deshacer la importación</h2>
                 <input type="hidden" name="batchId" value={batch.id} />
                 <p className="text-sm text-[var(--ink-muted)]">
-                  Anula las entradas que no se usaron y libera su cupo. Las que ya entraron quedan como usadas.
+                  {control
+                    ? "Anula los accesos que no se usaron (ya no entran) y el cupo baja a lo que queda cargado. Los que ya entraron quedan como usados."
+                    : "Anula las entradas que no se usaron y libera su cupo. Las que ya entraron quedan como usadas."}
                 </p>
                 <label className="flex items-center gap-2 text-sm">
                   <input type="checkbox" name="confirm" />
-                  Entiendo que se anulan {summary.tickets.valid} entrada(s)
+                  Entiendo que se anulan {summary.tickets.valid} {noun.one}(s)
                 </label>
                 <button type="submit" className="btn border-[var(--danger)] text-[var(--danger)]">
                   Deshacer
@@ -319,14 +344,15 @@ export default async function ImportBatchPage({ params }: Props) {
 
           <section className="card p-6">
             <h2 className="eyebrow mb-3">
-              Entradas importadas{orders.length === SHOWN_ROWS ? ` (las primeras ${SHOWN_ROWS})` : ""}
+              {control ? "Accesos cargados" : "Entradas importadas"}
+              {orders.length === SHOWN_ROWS ? ` (${control ? "los primeros" : "las primeras"} ${SHOWN_ROWS})` : ""}
             </h2>
             <div className="overflow-x-auto">
               <table className="w-full min-w-[640px] text-sm">
                 <thead className="text-left text-xs text-[var(--ink-dim)]">
                   <tr>
                     <th className="py-1 font-normal">Nombre</th>
-                    {external && <th className="py-1 font-normal">Código del proveedor</th>}
+                    {external && <th className="py-1 font-normal">{control ? "Código de acceso" : "Código del proveedor"}</th>}
                     <th className="py-1 font-normal">Carnet</th>
                     <th className="py-1 font-normal">Tipo</th>
                     <th className="py-1 font-normal">Butaca o mesa</th>
@@ -351,7 +377,7 @@ export default async function ImportBatchPage({ params }: Props) {
                         </td>
                         <td className="py-1.5">{o.items[0]?.seat?.label ?? (table ? `Mesa ${table}` : "—")}</td>
                         <td className="py-1.5">{state && <span className={`badge ${state.className}`}>{state.text}</span>}</td>
-                        <td className="py-1.5 text-xs">{ticket?.externalCode ? "Ya tiene la suya" : o.buyerEmail ? (o.ticketsEmailedAt ? "Enviado" : "Pendiente") : "Sin correo"}</td>
+                        <td className="py-1.5 text-xs">{control ? o.buyerEmail || "—" : ticket?.externalCode ? "Ya tiene la suya" : o.buyerEmail ? (o.ticketsEmailedAt ? "Enviado" : "Pendiente") : "Sin correo"}</td>
                         <td className="py-1.5 font-mono text-xs">{o.code}</td>
                       </tr>
                     );
@@ -363,7 +389,9 @@ export default async function ImportBatchPage({ params }: Props) {
         </>
       )}
 
-      {batch.status === "DISCARDED" && <p className="card p-6 text-sm text-[var(--ink-muted)]">Esta importación se descartó sin confirmar: no emitió entradas.</p>}
+      {batch.status === "DISCARDED" && (
+        <p className="card p-6 text-sm text-[var(--ink-muted)]">Esta importación se descartó sin confirmar: no {control ? "cargó accesos" : "emitió entradas"}.</p>
+      )}
     </div>
   );
 }

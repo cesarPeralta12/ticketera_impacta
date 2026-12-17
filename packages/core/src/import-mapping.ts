@@ -114,6 +114,15 @@ const CODE_TITLES = [
   "localizador",
   "boleto",
   "nro de boleto",
+  // Eventos de control: acreditaciones con su código.
+  "codigo de acceso",
+  "codigo acceso",
+  "credencial",
+  "codigo de credencial",
+  "nro de credencial",
+  "numero de credencial",
+  "pase",
+  "codigo de pase",
 ];
 
 /**

@@ -227,8 +227,13 @@ async function sessionMethods(sessionId: string, gateSectionIds?: string[]): Pro
 /**
  * Funciones que este usuario puede controlar con la app.
  * - Portero (OPERATOR): solo las que le asignaron en el panel.
- * - Dueño/administrador: todas las próximas de la organización (para pruebas y supervisión).
+ * - Dueño/administrador: todas las próximas de la organización (para pruebas y supervisión), menos las de un evento de
+ *   control: esas, como en el portero, solo si se las asignaron.
+ * - Un evento de control aparece recién cuando iPass lo activa (en borrador no lo ve nadie).
  */
+/** Evento de control que todavía no se activó: no se controla en la puerta ni se canjea. */
+export const INACTIVE_CONTROL = { mode: "CONTROL" as const, status: { not: "PUBLISHED" as const } };
+
 export async function getDoorAssignments(staff: DoorStaff) {
   // La cuenta de barra no controla puertas: no recibe ninguna función (ni datos de entradas).
   if (staff.role === "BAR") return [];
@@ -236,7 +241,9 @@ export async function getDoorAssignments(staff: DoorStaff) {
     cancelledAt: null,
     startsAt: { gte: new Date(Date.now() - 24 * 60 * 60_000) },
     event: { organizationId: staff.organizationId, status: { not: "CANCELLED" as const } },
+    NOT: { event: INACTIVE_CONTROL },
   };
+  const supervised = { ...where, OR: [{ event: { mode: { not: "CONTROL" as const } } }, { doorAssignments: { some: { userId: staff.id } } }] };
   const include = {
     event: { select: { title: true, mode: true } },
     venue: {
@@ -257,9 +264,17 @@ export async function getDoorAssignments(staff: DoorStaff) {
             orderBy: { session: { startsAt: "asc" } },
           })
         ).map((a) => ({ session: a.session, assignedGateId: a.accessPointId }))
-      : (await prisma.eventSession.findMany({ where, include, orderBy: { startsAt: "asc" }, take: 50 })).map((session) => ({
+      : (
+          await prisma.eventSession.findMany({
+            where: supervised,
+            include: { ...include, doorAssignments: { where: { userId: staff.id }, select: { accessPointId: true } } },
+            orderBy: { startsAt: "asc" },
+            take: 50,
+          })
+        ).map(({ doorAssignments, ...session }) => ({
           session,
-          assignedGateId: null as string | null,
+          // En un evento de control vale su asignación (su puerta); en los demás, cualquier puerta.
+          assignedGateId: session.event.mode === "CONTROL" ? (doorAssignments[0]?.accessPointId ?? null) : (null as string | null),
         }));
 
   return Promise.all(
@@ -282,12 +297,14 @@ export async function getDoorAssignments(staff: DoorStaff) {
 /** ¿Puede este usuario controlar esta función con la app? */
 export async function canControlSession(staff: DoorStaff, sessionId: string) {
   if (staff.role === "BAR") return null;
-  const session = await prisma.eventSession.findFirst({
-    where: { id: sessionId, cancelledAt: null, event: { organizationId: staff.organizationId, status: { not: "CANCELLED" } } },
-    select: { id: true, venueId: true },
+  const found = await prisma.eventSession.findFirst({
+    where: { id: sessionId, cancelledAt: null, event: { organizationId: staff.organizationId, status: { not: "CANCELLED" } }, NOT: { event: INACTIVE_CONTROL } },
+    select: { id: true, venueId: true, event: { select: { mode: true } } },
   });
-  if (!session) return null;
-  if (staff.role !== "OPERATOR") return { ...session, assignedGateId: null as string | null };
+  if (!found) return null;
+  const { event, ...session } = found;
+  // Un evento de control lo controlan solo las cuentas asignadas a esa función, sea cual sea su rol.
+  if (staff.role !== "OPERATOR" && event.mode !== "CONTROL") return { ...session, assignedGateId: null as string | null };
   const assignment = await prisma.doorAssignment.findUnique({
     where: { userId_sessionId: { userId: staff.id, sessionId } },
     select: { accessPointId: true },

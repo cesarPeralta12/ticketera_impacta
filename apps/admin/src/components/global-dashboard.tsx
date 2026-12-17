@@ -9,16 +9,18 @@ import { startOfToday } from "@/lib/dates";
 /** Resumen de IMPACTA: todos los organizadores juntos, en vivo. */
 export async function GlobalDashboard({ name }: { name: string }) {
   const since = startOfToday();
-  const paidToday = { status: "PAID" as const, paidAt: { gte: since } };
+  // Los eventos de control no venden: sus accesos importados no cuentan como ventas ni como eventos a la venta.
+  const sold = { items: { some: { ticketType: { session: { event: { mode: { not: "CONTROL" as const } } } } } } };
+  const paidToday = { status: "PAID" as const, paidAt: { gte: since }, ...sold };
 
   const [organizers, onSale, pending, salesToday, revenueToday, tickets, entriesToday, pendingEvents, lastOrders, lastScans] =
     await Promise.all([
       prisma.organization.count({ where: { isPlatform: false, status: "ACTIVE" } }),
-      prisma.event.count({ where: { status: "PUBLISHED", organization: { status: "ACTIVE" } } }),
+      prisma.event.count({ where: { status: "PUBLISHED", mode: { not: "CONTROL" }, organization: { status: "ACTIVE" } } }),
       prisma.event.count({ where: { status: "PENDING_REVIEW" } }),
       prisma.order.count({ where: paidToday }),
       prisma.order.aggregate({ _sum: { totalAmount: true }, where: { ...paidToday, currency: DEFAULT_CURRENCY } }),
-      prisma.ticket.count({ where: { status: { in: ["VALID", "USED"] } } }),
+      prisma.ticket.count({ where: { status: { in: ["VALID", "USED"] }, session: { event: { mode: { not: "CONTROL" } } } } }),
       prisma.accessScan.count({ where: { result: "ACCEPTED", scannedAt: { gte: since } } }),
       prisma.event.findMany({
         where: { status: "PENDING_REVIEW" },
@@ -27,7 +29,7 @@ export async function GlobalDashboard({ name }: { name: string }) {
         include: { organization: { select: { name: true } } },
       }),
       prisma.order.findMany({
-        where: { status: "PAID" },
+        where: { status: "PAID", ...sold },
         orderBy: { paidAt: "desc" },
         take: 8,
         include: {

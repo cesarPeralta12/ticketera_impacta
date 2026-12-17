@@ -9,6 +9,7 @@ import { BuyerPreview } from "@/components/buyer-preview";
 import { EventChecklist } from "@/components/event-checklist";
 import { SessionTimesFields } from "@/components/session-times-fields";
 import { TicketTypeForm } from "@/components/ticket-type-form";
+import { AccessTypeForm } from "@/components/access-type-form";
 import { WizardSteps, type WizardStep } from "@/components/wizard-steps";
 import { createSessionAction, publishEventAction } from "@/lib/actions/events";
 import { eventChecks } from "@/lib/event-checklist";
@@ -44,6 +45,7 @@ export default async function WizardPage({ params }: Props) {
         include: {
           venue: { include: { sections: { where: { archivedAt: null }, orderBy: { sortOrder: "asc" }, include: { seats: { select: { id: true } } } } } },
           ticketTypes: { orderBy: { sortOrder: "asc" }, include: { section: { select: { name: true } } } },
+          _count: { select: { tickets: { where: { status: { in: ["VALID", "USED"] } } }, doorAssignments: true } },
         },
       },
     },
@@ -52,6 +54,8 @@ export default async function WizardPage({ params }: Props) {
   const venues = await venueChoices(staff.organization.id);
   const noun = sessionNoun(event.category);
   const guestList = event.mode === "GUEST_LIST";
+  // Evento de control: tipos de acceso sin precio, sin vista del comprador, y se «activa» (nunca sale en la web).
+  const control = event.mode === "CONTROL";
   const nightlife = event.category === "BOLICHE";
   const checks = eventChecks(event, venues.length);
   const ready = event.sessions.length > 0 && event.sessions.every((s) => s.ticketTypes.length > 0);
@@ -74,10 +78,10 @@ export default async function WizardPage({ params }: Props) {
           <Link href={`/eventos/${event.id}`} className="text-sm text-[var(--ink-dim)] hover:text-[var(--ink)]">
             ← Salir del asistente (ir al evento)
           </Link>
-          <span className={`badge ${EVENT_STATUS[event.status].className}`}>{EVENT_STATUS[event.status].text}</span>
+          <span className={`badge ${EVENT_STATUS[event.status].className}`}>{control && event.status === "PUBLISHED" ? "Activo" : EVENT_STATUS[event.status].text}</span>
         </div>
         <h1 className="text-2xl font-semibold tracking-tight">{event.title}</h1>
-        <WizardSteps eventId={event.id} current={step} />
+        <WizardSteps eventId={event.id} current={step} control={control} />
       </div>
 
       {step === "lugar" && (
@@ -96,7 +100,9 @@ export default async function WizardPage({ params }: Props) {
                   <span>
                     <span className="font-mono">{formatDateTime(s.startsAt, s.venue.timezone)}</span> · {s.venue.name}
                   </span>
-                  <span className="text-[var(--ink-muted)]">{s.ticketTypes.length ? `${s.ticketTypes.length} precio(s)` : "sin precios"}</span>
+                  <span className="text-[var(--ink-muted)]">
+                    {s.ticketTypes.length ? `${s.ticketTypes.length} ${control ? "tipo(s) de acceso" : "precio(s)"}` : control ? "sin tipos de acceso" : "sin precios"}
+                  </span>
                 </li>
               ))}
             </ul>
@@ -108,7 +114,7 @@ export default async function WizardPage({ params }: Props) {
             <ActionForm action={createSessionAction} className="mt-4 flex flex-col gap-5">
               <input type="hidden" name="eventId" value={event.id} />
               <input type="hidden" name="next" value="asistente" />
-              <SessionTimesFields category={event.category} venues={venues} newVenueOption defaults={suggestedTimes(event.category)} />
+              <SessionTimesFields category={event.category} venues={venues} newVenueOption defaults={suggestedTimes(event.category)} hideSales={control} />
               <fieldset className="grid gap-3 rounded-md border border-dashed border-[var(--border)] p-4 sm:grid-cols-2">
                 <legend className="px-1 text-sm font-medium">Lugar nuevo (si no lo elegiste arriba)</legend>
                 <label className="label">
@@ -133,7 +139,9 @@ export default async function WizardPage({ params }: Props) {
               </button>
             </ActionForm>
           </details>
-          <div className="flex justify-end border-t border-[var(--border)] pt-4">{next("entradas", "Siguiente: entradas", event.sessions.length > 0)}</div>
+          <div className="flex justify-end border-t border-[var(--border)] pt-4">
+            {next("entradas", control ? "Siguiente: tipos de acceso" : "Siguiente: entradas", event.sessions.length > 0)}
+          </div>
         </section>
       )}
 
@@ -146,6 +154,42 @@ export default async function WizardPage({ params }: Props) {
                 Volver al paso anterior
               </Link>
             </p>
+          ) : control ? (
+            event.sessions.map((s) => (
+              <section key={s.id} className="card space-y-4 p-6">
+                <div>
+                  <h2 className="text-lg font-semibold">
+                    Tipos de acceso · <span className="font-mono text-base">{formatDateTime(s.startsAt, s.venue.timezone)}</span>
+                  </h2>
+                  <p className="text-sm text-[var(--ink-muted)]">
+                    {s.venue.name}. Sin precio: cada tipo agrupa a las personas que entran igual (Prensa, Staff, Artista…). Las personas
+                    con su código se cargan después, con «Importar accesos».
+                  </p>
+                </div>
+                {s.ticketTypes.length > 0 && (
+                  <ul className="divide-y divide-[var(--border)] rounded-md border border-[var(--border)] text-sm">
+                    {s.ticketTypes.map((t) => (
+                      <li key={t.id} className="flex flex-wrap justify-between gap-2 px-4 py-2">
+                        <span>
+                          <strong>{t.name}</strong> · {t.section?.name}
+                        </span>
+                        <span className="font-mono text-[var(--ink-muted)]">{t.maxEntries === 0 ? "con reingreso" : "un ingreso"}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {s.venue.sections.length === 0 ? (
+                  <p className="text-sm">
+                    El recinto no tiene secciones.{" "}
+                    <Link href={`/recintos/${s.venueId}`} className="text-[var(--accent)] underline">
+                      Configúralo
+                    </Link>
+                  </p>
+                ) : (
+                  <AccessTypeForm sessionId={s.id} sectionOptions={s.venue.sections} />
+                )}
+              </section>
+            ))
           ) : guestList ? (
             <section className="card space-y-3 p-6">
               <h2 className="text-lg font-semibold">Invitados</h2>
@@ -221,10 +265,10 @@ export default async function WizardPage({ params }: Props) {
       {step === "revisar" && (
         <>
           <section className="card space-y-4 p-6">
-            <h2 className="text-lg font-semibold">Revisa antes de publicar</h2>
+            <h2 className="text-lg font-semibold">Revisa antes de {control ? "activar" : "publicar"}</h2>
             <EventChecklist checks={checks} readOnly={false} />
           </section>
-          {!guestList && (
+          {!guestList && !control && (
             <section className="card space-y-3 p-6">
               <div>
                 <h2 className="text-lg font-semibold">Así lo verá el comprador</h2>
@@ -237,19 +281,23 @@ export default async function WizardPage({ params }: Props) {
           )}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <Link href={`/eventos/${event.id}/asistente/entradas`} className="btn">
-              ← Entradas
+              {control ? "← Tipos de acceso" : "← Entradas"}
             </Link>
-            {next("publicar", "Siguiente: publicar", ready)}
+            {next("publicar", control ? "Siguiente: activar" : "Siguiente: publicar", ready)}
           </div>
         </>
       )}
 
       {step === "publicar" && (
         <section className="card space-y-4 p-6">
-          <h2 className="text-lg font-semibold">Publicar</h2>
+          <h2 className="text-lg font-semibold">{control ? "Activar" : "Publicar"}</h2>
           {event.status === "PUBLISHED" ? (
             <p className="text-sm">
-              {guestList ? "El evento está activo." : "¡Listo! El evento está a la venta en la web."}{" "}
+              {control
+                ? "El evento está activo (privado: no sale en la web). Falta, si no lo hiciste: importar los accesos y asignar los porteros de cada función."
+                : guestList
+                  ? "El evento está activo."
+                  : "¡Listo! El evento está a la venta en la web."}{" "}
               <Link href={`/eventos/${event.id}`} className="text-[var(--accent)] underline">
                 Ir al evento
               </Link>
@@ -266,15 +314,21 @@ export default async function WizardPage({ params }: Props) {
               <input type="hidden" name="eventId" value={event.id} />
               <p className="text-sm text-[var(--ink-muted)]">
                 {!ready
-                  ? "Falta lo obligatorio (precios en cada función). Vuelve a los pasos anteriores."
+                  ? control
+                    ? "Falta lo obligatorio (tipos de acceso en cada función). Vuelve a los pasos anteriores."
+                    : "Falta lo obligatorio (precios en cada función). Vuelve a los pasos anteriores."
+                  : control
+                    ? staff.platform
+                      ? "Al activarlo, los porteros asignados lo ven en la app. Nunca aparece en la web ni se vende."
+                      : "Un evento de control lo activa iPass."
                   : staff.platform
                     ? guestList
                       ? "Al activarlo se puede entrar con invitación (no aparece en la web)."
                       : "Al publicarlo sale a la venta en la web."
                     : "Se envía a iPass, que lo revisa y lo publica."}
               </p>
-              <button type="submit" disabled={!ready} className="btn btn-primary w-fit disabled:cursor-not-allowed disabled:opacity-50">
-                {!staff.platform ? "Enviar a revisión" : guestList ? "Activar evento" : "Publicar evento"}
+              <button type="submit" disabled={!ready || (control && !staff.platform)} className="btn btn-primary w-fit disabled:cursor-not-allowed disabled:opacity-50">
+                {control ? "Activar evento" : !staff.platform ? "Enviar a revisión" : guestList ? "Activar evento" : "Publicar evento"}
               </button>
             </ActionForm>
           )}

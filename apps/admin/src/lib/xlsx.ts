@@ -16,6 +16,10 @@ export type XlsxSheet = {
   header?: boolean;
   /** Listas desplegables: rango ("A2:A5001") y de dónde salen las opciones ("Ayuda!$A$2:$A$9"). */
   lists?: { range: string; source: string; prompt?: string }[];
+  /** Columnas (desde 0) con formato Texto: lo que se pega no se convierte en número (códigos largos, carnets). */
+  textColumns?: number[];
+  /** Otras filas (desde 0) en negrita con fondo, como títulos de cada tabla de una hoja de resumen. */
+  boldRows?: number[];
 };
 
 const XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
@@ -34,11 +38,14 @@ export function columnName(index: number): string {
 
 function sheetXml(sheet: XlsxSheet) {
   const cols = sheet.widths?.length
-    ? `<cols>${sheet.widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join("")}</cols>`
+    ? `<cols>${sheet.widths
+        .map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"${sheet.textColumns?.includes(i) ? ' style="2"' : ""}/>`)
+        .join("")}</cols>`
     : "";
+  const bold = new Set(sheet.boldRows ?? []);
   const rows = sheet.rows
     .map((row, r) => {
-      const style = sheet.header && r === 0 ? ' s="1"' : "";
+      const style = (sheet.header && r === 0) || bold.has(r) ? ' s="1"' : "";
       const cells = row
         .map((value, c) => {
           if (value === null || value === undefined || value === "") return "";
@@ -104,8 +111,10 @@ export function xlsx(sheets: XlsxSheet[]): Uint8Array {
         '<fill><patternFill patternType="solid"><fgColor rgb="FFE8F3EE"/><bgColor indexed="64"/></patternFill></fill></fills>' +
         '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>' +
         '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
-        '<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' +
-        '<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/></cellXfs>' +
+        '<cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' +
+        '<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>' +
+        // 49 = Texto: lo que se escribe o pega en la columna queda tal cual (un código 00012345 no pierde los ceros).
+        '<xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs>' +
         '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>' +
         "</styleSheet>",
     ),

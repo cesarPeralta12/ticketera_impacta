@@ -2,6 +2,7 @@ export * from "./generated/prisma/client";
 export { prisma } from "./client";
 export { DomainError, requireEnv } from "./operations/shared";
 export * from "./operations/access";
+export * from "./operations/access-report";
 export * from "./operations/accounts";
 export * from "./operations/cashless";
 export * from "./operations/bootstrap";

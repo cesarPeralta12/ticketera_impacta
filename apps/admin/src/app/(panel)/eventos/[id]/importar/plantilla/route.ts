@@ -2,6 +2,7 @@ import { IMPORT_COLUMNS, MAX_IMPORT_ROWS, formatMoney, peopleIn } from "@tickete
 import { getImportContext, prisma } from "@ticketera/db";
 import { ROLES, can, currentStaff, visibleEvent } from "@/lib/session";
 import { columnName, xlsx } from "@/lib/xlsx";
+import { controlTemplate, controlTemplateName } from "@/lib/control-template";
 
 type Props = { params: Promise<{ id: string }> };
 
@@ -15,7 +16,18 @@ export async function GET(_req: Request, { params }: Props) {
   const event = await visibleEvent(staff, (await params).id);
   if (!event) return Response.json({ error: "Evento no encontrado." }, { status: 404 });
 
-  const sessions = (await getImportContext(prisma, event.id)).filter((s) => !s.cancelled);
+  const context = await getImportContext(prisma, event.id);
+  // Evento de control: su propia plantilla (con el código de acceso y todas las instrucciones).
+  if (event.mode === "CONTROL") {
+    return new Response(new Uint8Array(await controlTemplate(event, context)), {
+      headers: {
+        "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "Content-Disposition": `attachment; filename="${controlTemplateName(event)}.xlsx"`,
+        "Cache-Control": "no-store",
+      },
+    });
+  }
+  const sessions = context.filter((s) => !s.cancelled);
   const typeNames = [...new Set(sessions.flatMap((s) => s.ticketTypes.filter((t) => t.qrMode === "STATIC").map((t) => t.name)))];
   const prices = await prisma.ticketType.findMany({
     where: { id: { in: sessions.flatMap((s) => s.ticketTypes.map((t) => t.id)) } },

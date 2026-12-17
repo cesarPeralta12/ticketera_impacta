@@ -23,6 +23,8 @@ export default async function ImportPage({ params }: Props) {
   if (!event) notFound();
   const [sessions, batches, formats] = await Promise.all([getImportContext(prisma, event.id), listImportBatches(event.id), listImportFormats(event.organizationId)]);
   const active = sessions.filter((s) => !s.cancelled);
+  // Evento de control: cada fila trae su código (obligatorio), no se cobra ni se envía nada y el cupo sale del archivo.
+  const control = event.mode === "CONTROL";
   // Secciones generales (sin butaca) del lugar de cada función: el tipo nuevo del asistente va en una de ellas.
   const generalSections = [
     ...new Set(
@@ -53,6 +55,23 @@ export default async function ImportPage({ params }: Props) {
         <Link href={`/eventos/${event.id}`} className="text-sm text-[var(--ink-dim)] hover:text-[var(--ink)]">
           ← {event.title}
         </Link>
+        {control ? (
+          <>
+            <h1 className="mt-1 flex items-center gap-2 text-2xl font-semibold tracking-tight">
+              Importar accesos
+              <Help title="Importar accesos">
+                Descarga la plantilla, llénala (una fila por persona, con su código) y súbela. Antes de cargar nada ves cada fila con
+                su error; confirmas todo junto y, si te equivocaste, deshaces la importación entera.
+              </Help>
+            </h1>
+            <p className="text-sm text-[var(--ink-muted)]">
+              Evento de control: cada persona entra con el código que ya tiene (QR, código de barras o impreso). Ese código es
+              obligatorio y no se repite. iPass no le envía nada a nadie, no se cobra y el cupo de cada tipo de acceso es lo que
+              cargues. Puedes subir varios archivos: se suman.
+            </p>
+          </>
+        ) : (
+          <>
         <h1 className="mt-1 flex items-center gap-2 text-2xl font-semibold tracking-tight">
           Importar entradas desde Excel
           <Help title="Importar desde Excel">
@@ -64,10 +83,63 @@ export default async function ImportPage({ params }: Props) {
           Para lo vendido por otro medio o para invitar sin pasar por la web. Cada fila recibe su entrada con QR, ocupa
           cupo igual que una venta y se ve en el reporte como «Importadas». Puedes deshacer una importación entera.
         </p>
+          </>
+        )}
       </div>
 
       {active.length === 0 ? (
-        <p className="card p-6 text-sm text-[var(--ink-muted)]">Primero agrega una función con sus tipos de entrada.</p>
+        <p className="card p-6 text-sm text-[var(--ink-muted)]">Primero agrega una función con sus tipos de {control ? "acceso" : "entrada"}.</p>
+      ) : control ? (
+        <>
+          <section className="card space-y-3 p-6">
+            <h2 className="eyebrow">1. Descarga la plantilla de accesos</h2>
+            <p className="text-sm text-[var(--ink-muted)]">
+              Viene con la hoja «Accesos» para llenar (el tipo y la función en listas desplegables, el código en formato texto para
+              que Excel no lo cambie), las instrucciones paso a paso, los tipos de acceso con cómo se lee cada uno, las puertas con
+              sus porteros y un ejemplo. Hasta {MAX_IMPORT_ROWS.toLocaleString("es-BO")} filas por archivo.
+            </p>
+            <a href={`/eventos/${event.id}/importar/plantilla`} className="btn btn-dark inline-flex" download>
+              Descargar plantilla de accesos (.xlsx)
+            </a>
+            <p className="text-xs text-[var(--ink-dim)]">
+              ¿Te pasaron el archivo en otro formato (de otro sistema o una acreditación)? No hace falta pasarlo a la plantilla:
+              súbelo como venga y en el paso 2 eliges qué columna es cada dato.
+            </p>
+            <details className="text-sm">
+              <summary className="cursor-pointer text-[var(--accent)]">Tipos de acceso de este evento</summary>
+              <ul className="mt-2 space-y-1">
+                {active.flatMap((s) =>
+                  s.ticketTypes.map((t) => (
+                    <li key={t.id} className="flex flex-wrap justify-between gap-2 border-b border-[var(--border)] py-1">
+                      <span>
+                        <strong>{t.name}</strong> · {formatDateTime(s.startsAt, s.timeZone)}
+                      </span>
+                      <span className="text-[var(--ink-muted)]">
+                        se lee con {t.accessMethods.map((m) => methodText[m]).join(" o ")}
+                        {t.section?.seatingMode === "RESERVED" ? " · butaca obligatoria" : ""}
+                      </span>
+                    </li>
+                  )),
+                )}
+              </ul>
+            </details>
+          </section>
+          {staff.readOnly ? (
+            <p className="card p-6 text-sm text-[var(--ink-muted)]">Tu cuenta es de solo lectura: las importaciones las hace iPass.</p>
+          ) : (
+            <section className="card space-y-3 p-6">
+              <h2 className="eyebrow">2. Sube el archivo y revisa</h2>
+              <p className="text-sm text-[var(--ink-muted)]">
+                Elige cómo se leen los códigos en la puerta. Las columnas de la plantilla se reconocen solas; en otro archivo eliges cuál
+                es el código, el nombre y el tipo de acceso. Antes de cargar nada ves cada fila con su error.
+              </p>
+              <p className="rounded-md bg-[var(--warn-soft)] px-3 py-2 text-xs text-[var(--warn)]">
+                Los teléfonos de puerta necesitan la app de puerta <strong>1.8.0</strong> o más nueva para leer estos códigos.
+              </p>
+              <ExternalImport control eventId={event.id} sessions={active.map((s) => s.label)} types={typeChoices} sections={generalSections} formats={formats.map((f) => ({ id: f.id, name: f.name, sourceName: f.sourceName, readMethod: f.readMethod === "BARCODE" ? "BARCODE" : "QR", mapping: f.mapping as unknown as ImportMapping, titles: f.titles as Record<string, string> }))} />
+            </section>
+          )}
+        </>
       ) : (
         <>
           <section className="card space-y-3 p-6">

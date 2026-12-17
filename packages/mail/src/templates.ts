@@ -297,3 +297,115 @@ export function transferAcceptedMessage(input: { to: string; name: string; toNam
 ${input.toName} aceptó tu entrada ${input.typeName} para ${input.eventTitle}. Ya no está en tu cuenta y tu QR anterior dejó de valer.`;
   return { to: input.to, subject, html, text };
 }
+
+/** Resumen del reporte de accesos de una función, ya con los textos armados (el detalle va en el Excel adjunto). */
+export type AccessReportSummary = {
+  eventTitle: string;
+  /** "vie, 19 dic 2026, 20:00 · Teatro Municipal" */
+  sessionLabel: string;
+  /** Cuándo se generó, en la hora del recinto. */
+  generatedLabel: string;
+  /** true: el envío automático al terminar la función; false: alguien lo pidió con «Enviar ahora». */
+  final: boolean;
+  totals: { loaded: number; entered: number; missing: number; cancelled: number; reentries: number; exits: number; rejected: number; insideNow: number };
+  firstEntry: string | null;
+  lastEntry: string | null;
+  peak: string | null;
+  byType: { name: string; loaded: number; entered: number; missing: number }[];
+  byGate: { name: string; entries: number; exits: number; rejected: number }[];
+  byHour: { label: string; entries: number }[];
+  byOperator: { name: string; entries: number; rejected: number }[];
+  rejected: { label: string; count: number }[];
+  /** El reporte en el panel. */
+  link: string;
+};
+
+const pct = (part: number, total: number) => (total > 0 ? `${Math.round((part / total) * 100)}%` : "—");
+
+function table(head: string[], rows: (string | number)[][]) {
+  const th = head
+    .map((h, i) => `<th style="text-align:${i === 0 ? "left" : "right"};padding:6px 8px;border-bottom:2px solid #E3E7EE;font-size:12px;color:${MUTED}">${esc(h)}</th>`)
+    .join("");
+  const body = rows
+    .map(
+      (row) =>
+        `<tr>${row
+          .map((cell, i) => `<td style="text-align:${i === 0 ? "left" : "right"};padding:6px 8px;border-bottom:1px solid #EEF1F5;font-size:14px">${esc(String(cell))}</td>`)
+          .join("")}</tr>`,
+    )
+    .join("");
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin:6px 0 18px"><tr>${th}</tr>${body}</table>`;
+}
+
+function textTable(head: string[], rows: (string | number)[][]) {
+  return [head.join(" | "), ...rows.map((r) => r.join(" | "))].join("\n");
+}
+
+export function accessReportMessage(input: AccessReportSummary & { to: string; attachment: { filename: string; content: Buffer } }): Email {
+  const t = input.totals;
+  const subject = `${input.final ? "Reporte de accesos" : "Reporte de accesos (parcial)"}: ${input.eventTitle} · ${input.sessionLabel}`;
+  const stat = (label: string, value: string | number, note = "") =>
+    `<td style="padding:10px;background:#F5F6F8;border-radius:10px;text-align:center;width:33%"><div style="font-size:26px;font-weight:700">${esc(String(value))}</div><div style="font-size:12px;color:${MUTED}">${esc(label)}${note ? `<br>${esc(note)}` : ""}</div></td>`;
+  const sections: string[] = [];
+  const texts: string[] = [];
+  const add = (title: string, head: string[], rows: (string | number)[][]) => {
+    if (rows.length === 0) return;
+    sections.push(`<h2 style="margin:18px 0 4px;font-size:16px">${esc(title)}</h2>${table(head, rows)}`);
+    texts.push(`${title}\n${textTable(head, rows)}`);
+  };
+  add("Por tipo de acceso", ["Tipo", "Cargados", "Ingresaron", "Faltan", "%"], input.byType.map((r) => [r.name, r.loaded, r.entered, r.missing, pct(r.entered, r.loaded)]));
+  add("Por puerta", ["Puerta", "Ingresos", "Salidas", "Rechazos"], input.byGate.map((r) => [r.name, r.entries, r.exits, r.rejected]));
+  add("Ingresos por hora", ["Hora", "Ingresos"], input.byHour.map((r) => [r.label, r.entries]));
+  add("Por portero", ["Portero", "Ingresos", "Rechazos"], input.byOperator.map((r) => [r.name, r.entries, r.rejected]));
+  add("Lecturas rechazadas", ["Motivo", "Lecturas"], input.rejected.map((r) => [r.label, r.count]));
+
+  const times = [
+    input.firstEntry ? `Primer ingreso: ${input.firstEntry}` : null,
+    input.lastEntry ? `Último ingreso: ${input.lastEntry}` : null,
+    input.peak ? `Hora pico: ${input.peak}` : null,
+  ].filter(Boolean) as string[];
+  const extra = [
+    t.reentries ? `${t.reentries} reingreso(s)` : null,
+    t.exits ? `${t.exits} salida(s)` : null,
+    t.insideNow && t.exits ? `${t.insideNow} adentro al generar el reporte` : null,
+    t.cancelled ? `${t.cancelled} acceso(s) anulado(s), no cuentan` : null,
+    `${t.rejected} lectura(s) rechazada(s)`,
+  ].filter(Boolean) as string[];
+
+  const html = layout(
+    `${t.entered} de ${t.loaded} ingresaron.`,
+    `<p style="margin:0 0 4px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:${MUTED}">${input.final ? "Evento de control · Reporte final" : "Evento de control · Reporte parcial"}</p>
+     <h1 style="margin:0 0 4px;font-size:22px">${esc(input.eventTitle)}</h1>
+     <p style="margin:0 0 18px;color:${MUTED}">${esc(input.sessionLabel)}</p>
+     <table role="presentation" width="100%" cellpadding="0" cellspacing="6" style="margin:0 -6px 10px"><tr>
+       ${stat("Cargados", t.loaded)}${stat("Ingresaron", t.entered, pct(t.entered, t.loaded))}${stat("No ingresaron", t.missing, pct(t.missing, t.loaded))}
+     </tr></table>
+     ${times.length ? `<p style="margin:6px 0;font-size:14px;line-height:1.6">${times.map(esc).join("<br>")}</p>` : ""}
+     <p style="margin:6px 0 10px;font-size:14px;color:${MUTED}">${extra.map(esc).join(" · ")}</p>
+     ${sections.join("")}
+     <p style="line-height:1.55;font-size:14px">En el Excel adjunto está el detalle: cada persona con su código, tipo, si ingresó, a qué hora, por qué puerta y con qué portero, y cada lectura de la puerta.</p>
+     <p style="margin:22px 0">${button(input.link, "Ver el reporte en el panel")}</p>
+     <p style="color:${MUTED};font-size:12px">Generado: ${esc(input.generatedLabel)}${input.final ? "" : ". La función puede seguir en curso: los números pueden cambiar."}</p>`,
+  );
+  const text = `${input.final ? "Reporte de accesos" : "Reporte de accesos (parcial)"}
+${input.eventTitle}
+${input.sessionLabel}
+
+Cargados: ${t.loaded}
+Ingresaron: ${t.entered} (${pct(t.entered, t.loaded)})
+No ingresaron: ${t.missing} (${pct(t.missing, t.loaded)})
+${times.join("\n")}
+${extra.join(" · ")}
+
+${texts.join("\n\n")}
+
+El detalle está en el Excel adjunto. En el panel: ${input.link}
+Generado: ${input.generatedLabel}`;
+  return {
+    to: input.to,
+    subject,
+    html,
+    text,
+    attachments: [{ filename: input.attachment.filename, content: input.attachment.content, contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }],
+  };
+}

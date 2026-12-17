@@ -15,7 +15,7 @@ import {
 } from "@ticketera/core";
 import { prisma } from "../client";
 import { findExternalTicket } from "./access";
-import type { DoorStaff } from "./mobile";
+import { INACTIVE_CONTROL, type DoorStaff } from "./mobile";
 import { expireTimedTickets } from "./nightlife";
 import { canSellSession, salesAccess, sellableSessionsWhere } from "./sales-scope";
 import { requireEnv } from "./shared";
@@ -40,12 +40,14 @@ export async function canRedeemNfc(staff: RedeemStaff) {
 export async function canRedeemSession(staff: RedeemStaff, sessionId: string) {
   if (!(await canRedeemNfc(staff))) return false;
   const session = await prisma.eventSession.findFirst({
-    where: { id: sessionId, cancelledAt: null, event: { organizationId: staff.organizationId, status: { not: "CANCELLED" } } },
-    select: { id: true, eventId: true },
+    where: { id: sessionId, cancelledAt: null, event: { organizationId: staff.organizationId, status: { not: "CANCELLED" } }, NOT: { event: INACTIVE_CONTROL } },
+    select: { id: true, eventId: true, event: { select: { mode: true } } },
   });
   if (!session) return false;
-  // Un portero, solo en las funciones que tiene asignadas para la puerta.
-  if (staff.role === "OPERATOR") return (await prisma.doorAssignment.count({ where: { userId: staff.id, sessionId } })) > 0;
+  // Un portero, solo en las funciones que tiene asignadas para la puerta. En un evento de control, cualquier cuenta.
+  if (staff.role === "OPERATOR" || session.event.mode === "CONTROL") {
+    return (await prisma.doorAssignment.count({ where: { userId: staff.id, sessionId } })) > 0;
+  }
   if (staff.role !== "CASHIER") return true;
   return canSellSession(await salesAccess(prisma, staff.id, staff.organizationId), session);
 }
@@ -64,10 +66,12 @@ export async function redeemSessions(staff: RedeemStaff, now = new Date()) {
         : {};
   return prisma.eventSession.findMany({
     where: {
-      ...scope,
+      // El alcance de la cuenta y, en un evento de control, que esté asignada a esa función (los dos pueden traer su OR).
+      AND: [scope, { OR: [{ event: { mode: { not: "CONTROL" } } }, { doorAssignments: { some: { userId: staff.id } } }] }],
       cancelledAt: null,
       startsAt: { gt: new Date(now.getTime() - 48 * 60 * 60_000) },
       event: { organizationId: staff.organizationId, status: { not: "CANCELLED" } },
+      NOT: { event: INACTIVE_CONTROL },
       ticketTypes: { some: { accessMethods: { has: "NFC" } } },
     },
     orderBy: { startsAt: "asc" },

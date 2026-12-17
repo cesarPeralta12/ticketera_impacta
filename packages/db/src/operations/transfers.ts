@@ -301,7 +301,8 @@ export async function listTransfers(customerId: string, now = new Date()) {
 export async function listCustomerTickets(customerId: string, now = new Date()) {
   const tickets = await prisma.ticket.findMany({
     // Una entrada importada de otro proveedor se entregó en físico (o por el tercero): no se muestra en la web.
-    where: { customerId, status: { in: ["VALID", "USED"] }, order: { status: "PAID" }, externalKey: null },
+    // Las de un evento de control tampoco: es un evento privado que maneja solo iPass.
+    where: { customerId, status: { in: ["VALID", "USED"] }, order: { status: "PAID" }, externalKey: null, session: { event: { mode: { not: "CONTROL" } } } },
     include: {
       ...eventInclude,
       transfers: { where: { status: "PENDING", expiresAt: { gt: now } }, select: { id: true, to: { select: { name: true, email: true } } } },

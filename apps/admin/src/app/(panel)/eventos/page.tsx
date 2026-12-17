@@ -5,7 +5,7 @@ import { CATEGORY_COLOR, CATEGORY_LABEL, formatDateTime, sellableCapacity } from
 import { EventCategory, EventStatus, onlineOnSaleWhere, prisma } from "@ticketera/db";
 import { FilterForm } from "@/components/filter-form";
 import { PAGE_SIZE, Pager, pageFrom } from "@/components/pager";
-import { EVENT_STATUS, OFF_WEB_BADGE, offWebLabel } from "@/lib/labels";
+import { CONTROL_BADGE, EVENT_STATUS, OFF_WEB_BADGE, offWebLabel } from "@/lib/labels";
 import { enterOrganizationAction } from "@/lib/actions/platform";
 import { ROLES, isGlobalView, isNightlife, requireStaff } from "@/lib/session";
 import { Help } from "@/components/help";
@@ -112,6 +112,11 @@ export default async function EventsPage({ searchParams }: Props) {
               + Evento pequeño
             </Link>
           )}
+          {staff.platform && !staff.readOnly && (
+            <Link href="/eventos/nuevo?modo=control" className="btn" title="Evento privado, solo para iPass: no se vende ni sale en la web; se importan los accesos y llega el reporte por correo">
+              + Evento de control
+            </Link>
+          )}
           <CreateEventCta staff={staff} />
         </div>
       </div>
@@ -204,7 +209,8 @@ export default async function EventsPage({ searchParams }: Props) {
                   <div className="min-w-0 flex-1 basis-72">
                     <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                       <span className="font-medium">{event.title}</span>
-                      <span className={`badge ${status.className}`}>{status.text}</span>
+                      <span className={`badge ${status.className}`}>{event.mode === "CONTROL" && event.status === "PUBLISHED" ? "Activo" : status.text}</span>
+                      {event.mode === "CONTROL" && <span className={`badge ${CONTROL_BADGE}`}>Evento de control</span>}
                       {offWeb && <span className={`badge ${OFF_WEB_BADGE}`}>{offWeb}</span>}
                       {event.small && <span className="badge badge-highlight">Pequeño</span>}
                     </div>
@@ -220,10 +226,8 @@ export default async function EventsPage({ searchParams }: Props) {
                         ? "sin funciones"
                         : `${event.sessions.length} función(es) · ${formatDateTime(first!.startsAt, first!.venue.timezone)}`}
                     </p>
-                    <p>
-                      {sold} / {capacity} vendidas
-                    </p>
-                    {capacity > 0 && (
+                    <p>{event.mode === "CONTROL" ? `${sold} accesos cargados` : `${sold} / ${capacity} vendidas`}</p>
+                    {capacity > 0 && event.mode !== "CONTROL" && (
                       <span className="ml-auto mt-1.5 block h-1.5 w-32 overflow-hidden rounded-full bg-[var(--surface-2)]" aria-hidden>
                         <span className="block h-full rounded-full" style={{ width: `${percent}%`, background: "var(--grad-brand)" }} />
                       </span>
@@ -262,7 +266,8 @@ export default async function EventsPage({ searchParams }: Props) {
                         </td>
                         <td className="px-5 py-3">
                           <span className="flex flex-wrap gap-1.5">
-                            <span className={`badge ${status.className}`}>{status.text}</span>
+                            <span className={`badge ${status.className}`}>{event.mode === "CONTROL" && event.status === "PUBLISHED" ? "Activo" : status.text}</span>
+                            {event.mode === "CONTROL" && <span className={`badge ${CONTROL_BADGE}`}>Evento de control</span>}
                             {offWeb && <span className={`badge ${OFF_WEB_BADGE}`}>{offWeb}</span>}
                           </span>
                         </td>

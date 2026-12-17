@@ -102,7 +102,7 @@ export async function assignPromoter(input: PromoterAssignmentInput, db?: Db) {
     const promoter = await findPromoter(tx, input.organizationId, input.userId);
     const event = await tx.event.findFirst({ where: { id: input.eventId, organizationId: input.organizationId }, select: { id: true, mode: true } });
     if (!promoter || !event) throw new DomainError("NOT_FOUND", "Promotor o evento no encontrado.");
-    if (event.mode !== "TICKETING") throw new DomainError("INVALID_ITEMS", "Ese evento es solo con lista de invitados: no tiene venta.");
+    if (event.mode !== "TICKETING") throw new DomainError("INVALID_ITEMS", "Ese evento no tiene venta.");
     const data = { ...input.rule, quota: input.quota ?? null };
     const assignment = await tx.promoterAssignment.upsert({
       where: { userId_eventId: { userId: promoter.id, eventId: event.id } },
@@ -159,7 +159,7 @@ export async function createPromoterAccount(input: {
   }
   const event = await prisma.event.findFirst({ where: { id: input.assignment.eventId, organizationId: input.organizationId }, select: { mode: true } });
   if (!event) throw new DomainError("NOT_FOUND", "Evento no encontrado.");
-  if (event.mode !== "TICKETING") throw new DomainError("INVALID_ITEMS", "Ese evento es solo con lista de invitados: no tiene venta.");
+  if (event.mode !== "TICKETING") throw new DomainError("INVALID_ITEMS", "Ese evento no tiene venta.");
 
   const passwordHash = await hashPassword(input.password);
   return prisma.$transaction(async (tx) => {

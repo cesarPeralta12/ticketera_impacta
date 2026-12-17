@@ -16,9 +16,10 @@ export default async function DashboardPage() {
   const byOrg = { event: { organizationId: org.id } };
 
   const [published, drafts, ticketsSold, revenue, nextSessions] = await Promise.all([
-    prisma.event.count({ where: { organizationId: org.id, status: "PUBLISHED" } }),
+    prisma.event.count({ where: { organizationId: org.id, status: "PUBLISHED", mode: { not: "CONTROL" } } }),
     prisma.event.count({ where: { organizationId: org.id, status: "DRAFT" } }),
-    prisma.ticket.count({ where: { status: { in: ["VALID", "USED"] }, session: byOrg } }),
+    // Los accesos de un evento de control no son entradas vendidas.
+    prisma.ticket.count({ where: { status: { in: ["VALID", "USED"] }, session: { event: { organizationId: org.id, mode: { not: "CONTROL" } } } } }),
     prisma.order.aggregate({
       _sum: { totalAmount: true },
       where: { status: "PAID", currency: org.currency, items: { some: { ticketType: { session: byOrg } } } },

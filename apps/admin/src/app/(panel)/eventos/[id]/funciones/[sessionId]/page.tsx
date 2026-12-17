@@ -53,6 +53,7 @@ import { PhasesForm } from "@/components/phases-form";
 import { SessionSellersCard } from "@/components/session-sellers-card";
 import { ProgramEditor } from "@/components/program-editor";
 import { PrintedCard } from "./printed-card";
+import { ControlSessionView } from "./control-view";
 import { SessionTimesFields } from "@/components/session-times-fields";
 import { seatingLabel } from "@/lib/labels";
 import { ROLES, requireStaff } from "@/lib/session";
@@ -129,6 +130,8 @@ export default async function SessionPage({ params, searchParams }: Props) {
     },
   });
   if (!session) notFound();
+  // Evento de control (privado, solo iPass): su propia vista, sin precios, boletería ni invitaciones.
+  if (session.event.mode === "CONTROL") return <ControlSessionView staff={staff} eventId={id} sessionId={session.id} requested={requested} />;
 
   const [stock, zones, guests, issued, entered, held] = await Promise.all([
     getSessionStock(session.id),

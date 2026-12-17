@@ -40,7 +40,25 @@ function autoMatch(column: ColumnSummary | undefined, options: string[]) {
  * ventana se elige qué columna es cada dato, cómo se lee el código y a qué tipo de entrada corresponde cada valor.
  * Después se revisa fila por fila (como con la plantilla) y se confirma todo junto.
  */
-export function ExternalImport({ eventId, sessions, types, formats, sections }: { eventId: string; sessions: string[]; types: TypeChoice[]; formats: SavedFormat[]; sections: string[] }) {
+export function ExternalImport({
+  eventId,
+  sessions,
+  types,
+  formats,
+  sections,
+  control = false,
+}: {
+  eventId: string;
+  sessions: string[];
+  types: TypeChoice[];
+  formats: SavedFormat[];
+  sections: string[];
+  /** Evento de control: el código es obligatorio, no hay monto y se habla de «accesos». */
+  control?: boolean;
+}) {
+  const personFields = control ? PERSON_FIELDS.filter((f) => f !== "amount") : PERSON_FIELDS;
+  const fieldLabel = (field: MappableField) => (control && field === "code" ? "Código de acceso" : control && field === "type" ? "Tipo de acceso" : FIELD_LABEL[field]);
+  const typeWord = control ? "tipo de acceso" : "tipo de entrada";
   const formRef = useRef<HTMLFormElement>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [analysis, setAnalysis] = useState<Analysis | null>(null);
@@ -56,7 +74,8 @@ export function ExternalImport({ eventId, sessions, types, formats, sections }: 
   const [formatName, setFormatName] = useState("");
   const [formatNote, setFormatNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [savingFormat, startSavingFormat] = useTransition();
-  const [newType, setNewType] = useState({ name: "", section: sections[0] ?? "", capacity: "" });
+  // En un evento de control el cupo no se escribe: queda igual a lo importado (se manda 1 para crearlo).
+  const [newType, setNewType] = useState({ name: "", section: sections[0] ?? "", capacity: control ? "1" : "" });
   const [typeNote, setTypeNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [creatingType, startCreatingType] = useTransition();
   const [state, formAction, submitting] = useActionState(createExternalImportAction, undefined);
@@ -179,7 +198,7 @@ export function ExternalImport({ eventId, sessions, types, formats, sections }: 
   const unmatched = (field: "type" | "session") => (column(field)?.distinct ?? []).filter((d) => !values[field]?.[valueKey(d.value)]);
   const problems = [
     columns.code === undefined && "Elige qué columna es el código de la entrada.",
-    columns.type === undefined && !fixed.type && "Elige el tipo de entrada: una columna o uno para todas.",
+    columns.type === undefined && !fixed.type && `Elige el ${typeWord}: una columna o uno para todas.`,
     sessions.length > 1 && columns.session === undefined && !fixed.session && "El evento tiene varias funciones: elige una columna o una para todas.",
   ].filter((p): p is string => Boolean(p));
 
@@ -317,10 +336,10 @@ export function ExternalImport({ eventId, sessions, types, formats, sections }: 
               <section className="space-y-3">
                 <h3 className="eyebrow">Los datos</h3>
                 <div className="grid items-start gap-x-3 gap-y-4 sm:grid-cols-2 lg:grid-cols-3">
-                  {(["code", ...PERSON_FIELDS] as MappableField[]).map((field) => (
+                  {(["code", ...personFields] as MappableField[]).map((field) => (
                     <label key={field} className="label">
                       <span>
-                        {FIELD_LABEL[field]}
+                        {fieldLabel(field)}
                         {field === "code" && <span className="text-[var(--danger)]"> *</span>}
                       </span>
                       <select value={columns[field] ?? ""} onChange={(e) => setColumn(field, e.target.value)} className="field">
@@ -336,12 +355,14 @@ export function ExternalImport({ eventId, sessions, types, formats, sections }: 
                   ))}
                 </div>
                 <p className="text-xs text-[var(--ink-dim)]">
-                  Sin nombre se muestra «Sin nombre» en la puerta. Una fila sin código recibe uno propio de iPass. El monto vacío es cortesía.
+                  {control
+                    ? "Sin nombre se muestra «Sin nombre» en la puerta. Cada fila necesita su código de acceso: una fila sin código queda con error. No se cobra nada."
+                    : "Sin nombre se muestra «Sin nombre» en la puerta. Una fila sin código recibe uno propio de iPass. El monto vacío es cortesía."}
                 </p>
               </section>
 
               {/* 3. Tipo de entrada y función: una columna (emparejando cada valor) o uno para todas */}
-              {([["type", "Tipo de entrada", typeNames], ...(sessions.length > 1 ? [["session", "Función", sessions]] : [])] as ["type" | "session", string, string[]][]).map(
+              {([["type", fieldLabel("type"), typeNames], ...(sessions.length > 1 ? [["session", "Función", sessions]] : [])] as ["type" | "session", string, string[]][]).map(
                 ([field, label, options]) => (
                   <section key={field} className="space-y-3">
                     <h3 className="eyebrow">{label}</h3>
@@ -371,7 +392,7 @@ export function ExternalImport({ eventId, sessions, types, formats, sections }: 
                     </div>
                     {field === "type" && sections.length > 0 && (
                       <details className="rounded-md border border-[var(--border)] px-3 py-2">
-                        <summary className="cursor-pointer text-sm text-[var(--accent)]">¿Falta el tipo de entrada? Crear uno</summary>
+                        <summary className="cursor-pointer text-sm text-[var(--accent)]">¿Falta el {typeWord}? Crear uno</summary>
                         <div className="mt-2 flex flex-wrap items-end gap-3">
                           <label className="label">
                             Nombre
@@ -385,15 +406,21 @@ export function ExternalImport({ eventId, sessions, types, formats, sections }: 
                               ))}
                             </select>
                           </label>
-                          <label className="label">
-                            Cupo (por función)
-                            <input value={newType.capacity} onChange={(e) => setNewType((t) => ({ ...t, capacity: e.target.value }))} inputMode="numeric" className="field w-28" />
-                          </label>
+                          {!control && (
+                            <label className="label">
+                              Cupo (por función)
+                              <input value={newType.capacity} onChange={(e) => setNewType((t) => ({ ...t, capacity: e.target.value }))} inputMode="numeric" className="field w-28" />
+                            </label>
+                          )}
                           <button type="button" onClick={createType} disabled={creatingType || !newType.name.trim() || !newType.capacity} className="btn disabled:cursor-not-allowed disabled:opacity-50">
                             Crear tipo
                           </button>
                         </div>
-                        <p className="mt-1 text-xs text-[var(--ink-dim)]">Se crea en todas las funciones, sin precio y cerrado a la venta en la web: solo recibe entradas importadas.</p>
+                        <p className="mt-1 text-xs text-[var(--ink-dim)]">
+                          {control
+                            ? "Se crea en todas las funciones, sin precio, con un ingreso y leído por QR o código de barras. Su cupo queda igual a los accesos que cargues."
+                            : "Se crea en todas las funciones, sin precio y cerrado a la venta en la web: solo recibe entradas importadas."}
+                        </p>
                         {typeNote && <p className={`mt-1 text-sm ${typeNote.ok ? "text-[var(--ink-muted)]" : "text-[var(--warn)]"}`}>{typeNote.text}</p>}
                       </details>
                     )}

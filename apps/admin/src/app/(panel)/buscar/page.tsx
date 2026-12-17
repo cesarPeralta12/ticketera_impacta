@@ -3,7 +3,7 @@ import Link from "next/link";
 import { connection } from "next/server";
 import { formatCode, formatDateTime, formatMoney, normalizeExternalCode } from "@ticketera/core";
 import { prisma } from "@ticketera/db";
-import { CHANNEL_LABEL, EVENT_STATUS, TICKET_STATUS } from "@/lib/labels";
+import { CHANNEL_LABEL, CONTROL_BADGE, EVENT_STATUS, TICKET_STATUS } from "@/lib/labels";
 import { ROLES, eventScope, requireStaff } from "@/lib/session";
 
 export const metadata: Metadata = { title: "Buscar" };
@@ -36,7 +36,7 @@ export default async function SearchPage({ searchParams }: Props) {
             where: { ...scope, OR: [{ title: contains }, { slug: contains }] },
             orderBy: { createdAt: "desc" },
             take: LIMIT,
-            select: { id: true, title: true, status: true, organization: { select: { name: true } }, sessions: { orderBy: { startsAt: "asc" }, take: 1, select: { startsAt: true, venue: { select: { timezone: true } } } } },
+            select: { id: true, title: true, status: true, mode: true, organization: { select: { name: true } }, sessions: { orderBy: { startsAt: "asc" }, take: 1, select: { startsAt: true, venue: { select: { timezone: true } } } } },
           }),
           prisma.order.findMany({
             where: { ...orderScope, OR: [...(isCode ? [{ code }] : []), { buyerEmail: contains }, { buyerName: contains }] },
@@ -100,7 +100,10 @@ export default async function SearchPage({ searchParams }: Props) {
                     {e.sessions[0] && <span className="text-[var(--ink-muted)]"> · {formatDateTime(e.sessions[0].startsAt, e.sessions[0].venue.timezone)}</span>}
                     {staff.platform && <span className="text-[var(--ink-dim)]"> · {e.organization.name}</span>}
                   </span>
-                  <span className={`badge ${EVENT_STATUS[e.status].className}`}>{EVENT_STATUS[e.status].text}</span>
+                  <span className="flex gap-1.5">
+                    {e.mode === "CONTROL" && <span className={`badge ${CONTROL_BADGE}`}>Evento de control</span>}
+                    <span className={`badge ${EVENT_STATUS[e.status].className}`}>{e.mode === "CONTROL" && e.status === "PUBLISHED" ? "Activo" : EVENT_STATUS[e.status].text}</span>
+                  </span>
                 </Link>
               </li>
             ))}

@@ -48,6 +48,27 @@ export type ExternalReadMethod = "QR" | "BARCODE";
 
 export const MAX_IMPORT_TICKETS = 10_000;
 
+/** ¿El evento es de control? Ahí cada fila trae su código, no se cobra nada y el cupo sale de lo importado. */
+async function isControlEvent(db: Db, eventId: string) {
+  const event = await db.event.findUnique({ where: { id: eventId }, select: { mode: true } });
+  return event?.mode === "CONTROL";
+}
+
+/**
+ * Evento de control: el cupo de cada tipo de acceso es lo que se cargó (las entradas vigentes o usadas). Se recalcula al
+ * confirmar y al deshacer una importación. Las secciones numeradas conservan el de su mapa.
+ */
+async function syncControlCapacity(db: Db, typeIds: string[]) {
+  if (typeIds.length === 0) return;
+  const types = await db.ticketType.findMany({ where: { id: { in: typeIds } }, select: { id: true, section: { select: { seatingMode: true } } } });
+  const counts = await db.ticket.groupBy({ by: ["ticketTypeId"], where: { ticketTypeId: { in: typeIds }, status: { in: ["VALID", "USED"] } }, _count: true });
+  const loaded = new Map(counts.map((c) => [c.ticketTypeId, c._count]));
+  for (const type of types) {
+    if (type.section?.seatingMode === "RESERVED") continue;
+    await db.ticketType.update({ where: { id: type.id }, data: { capacity: loaded.get(type.id) ?? 0 } });
+  }
+}
+
 /** Funciones del evento con su nombre en la plantilla ("1. vie, 20 nov 2026, 20:00 · Teatro") y sus tipos de entrada. */
 export async function getImportContext(db: Db, eventId: string) {
   const sessions = await db.eventSession.findMany({
@@ -107,6 +128,7 @@ async function seatIndex(db: Db, sectionId: string, tables: boolean) {
 export async function resolveImportRows(db: Db, input: { eventId: string; rows: ImportRow[]; now?: Date; readMethod?: ExternalReadMethod }) {
   const now = input.now ?? new Date();
   const sessions = await getImportContext(db, input.eventId);
+  const control = await isControlEvent(db, input.eventId);
   const resolved: ResolvedImportRow[] = [];
   const errors: ImportIssue[] = [];
   const warnings: ImportIssue[] = [];
@@ -132,6 +154,10 @@ export async function resolveImportRows(db: Db, input: { eventId: string; rows: 
     }
     if (type.qrMode === "DYNAMIC") {
       fail(`"${type.name}" es de QR dinámico: vive en el celular del comprador y solo se vende online.`);
+      continue;
+    }
+    if (control && !row.externalKey) {
+      fail("Falta el código de acceso: en un evento de control cada fila lleva el código con el que la persona entra.");
       continue;
     }
     if (row.externalKey) {
@@ -208,7 +234,8 @@ export async function resolveImportRows(db: Db, input: { eventId: string; rows: 
       name: row.name,
       document: row.document,
       email: row.email,
-      amount: row.amount,
+      // Un evento de control no cobra: lo que diga la columna de monto no cuenta como recaudación.
+      amount: control ? 0 : row.amount,
       seatId,
       place,
       tableNumber,
@@ -226,6 +253,8 @@ export async function resolveImportRows(db: Db, input: { eventId: string; rows: 
     db,
     resolved.filter((r) => !clashing.has(r.line)),
     now,
+    // En un evento de control el cupo sale del archivo: no hay filas «sin cupo».
+    control,
   );
   errors.push(...available.issues);
 
@@ -411,6 +440,7 @@ async function confirmImportTx(input: { batchId: string; staffId: string; overCa
       if (rows.length === 0) throw new DomainError("INVALID_ITEMS", "No hay filas válidas para importar.");
 
       const typeIds = [...new Set(rows.map((r) => r.ticketTypeId))];
+      const control = await isControlEvent(tx, batch.eventId);
       await lockInventory(tx, typeIds);
       const types = await tx.ticketType.findMany({
         where: { id: { in: typeIds } },
@@ -429,7 +459,7 @@ async function confirmImportTx(input: { batchId: string; staffId: string; overCa
         throw new DomainError("INVALID_ITEMS", "Algún tipo de entrada ya no existe: vuelve a subir el archivo.");
       }
       if (types.some((t) => t.session.cancelledAt)) throw new DomainError("NOT_ON_SALE", "Una de las funciones se canceló.");
-      const check = await checkAvailability(tx, rows, now, input.overCapacity === true);
+      const check = await checkAvailability(tx, rows, now, control || input.overCapacity === true);
       if (check.issues.length > 0) {
         const shown = check.issues.slice(0, 3).map((i) => `fila ${i.line}: ${i.message}`);
         throw new DomainError("SOLD_OUT", `Desde la vista previa cambió lo disponible (${shown.join(" ")}). Vuelve a subir el archivo.`);
@@ -515,6 +545,7 @@ async function confirmImportTx(input: { batchId: string; staffId: string; overCa
         }
       }
       const ticketCount = rows.reduce((sum, r) => sum + r.people, 0);
+      if (control) await syncControlCapacity(tx, typeIds);
       const confirmed = await tx.importBatch.update({
         where: { id: batch.id },
         data: {
@@ -565,6 +596,10 @@ export async function undoImport(input: { batchId: string; staffId: string; now?
       data: { status: "CANCELLED" },
     });
     await tx.importBatch.update({ where: { id: batch.id }, data: { status: "UNDONE", undoneAt: now } });
+    if (await isControlEvent(tx, batch.eventId)) {
+      const items = await tx.orderItem.findMany({ where: { order: { importBatchId: batch.id } }, select: { ticketTypeId: true }, distinct: ["ticketTypeId"] });
+      await syncControlCapacity(tx, items.map((i) => i.ticketTypeId));
+    }
     await audit(tx, {
       actorType: "staff",
       actorId: input.staffId,

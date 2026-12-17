@@ -120,7 +120,8 @@ export function salesWhere(staff: Staff, filters: SalesFilters): Prisma.OrderWhe
       some: {
         ticketType: {
           ...(filters.funcion ? { sessionId: filters.funcion } : {}),
-          session: { event: eventFilter, ...(filters.evento ? { eventId: filters.evento } : {}) },
+          // Un evento de control no vende: sus accesos importados no son ventas.
+          session: { event: { ...eventFilter, mode: { not: "CONTROL" } }, ...(filters.evento ? { eventId: filters.evento } : {}) },
         },
       },
     },

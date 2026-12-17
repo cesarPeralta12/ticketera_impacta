@@ -461,6 +461,9 @@ enum EventStatus {
 enum EventMode {
   TICKETING
   GUEST_LIST
+  /// Evento de control (solo iPass): no se vende ni sale en la web. Sus accesos se importan con códigos de afuera, los
+  /// controlan solo los porteros asignados y al terminar cada función iPass recibe el reporte de accesos por correo.
+  CONTROL
 }
 
 enum EventCategory {
@@ -511,6 +514,8 @@ model Event {
   /// Consultas: WhatsApp o teléfono, y correo.
   contactPhone        String?
   contactEmail        String?
+  /// Evento de control: correos que reciben el reporte de accesos al terminar cada función.
+  accessReportEmails  String[]             @default([])
   promoCodes          PromoCode[]
   promoters           PromoterAssignment[]
   promoAssets         EventPromoAsset[]
@@ -552,6 +557,9 @@ model EventSession {
   queueEnabled           Boolean   @default(false)
   /// Cuántos compradores pueden estar comprando a la vez cuando la cola está activa.
   maxConcurrentCheckouts Int?
+  /// Evento de control: cuándo salió el reporte de accesos automático (null = todavía no) y los intentos fallidos.
+  accessReportSentAt     DateTime?
+  accessReportAttempts   Int       @default(0)
   createdAt              DateTime  @default(now())
   updatedAt              DateTime  @updatedAt
 

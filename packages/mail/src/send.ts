@@ -22,12 +22,20 @@ export type InlineImage = {
   contentType: string;
 };
 
+/** Archivo adjunto común (ej. el Excel del reporte de accesos). */
+export type Attachment = {
+  filename: string;
+  content: Buffer;
+  contentType: string;
+};
+
 export type Email = {
   to: string;
   subject: string;
   html: string;
   text: string;
   images?: InlineImage[];
+  attachments?: Attachment[];
 };
 
 export type SendResult = { provider: "resend" | "smtp" | "console"; id?: string };
@@ -73,12 +81,19 @@ async function sendWithResend(email: Email): Promise<SendResult> {
       html: email.html,
       text: email.text,
       // Las imágenes viajan dentro del correo (no dependen de que el cliente cargue imágenes remotas).
-      attachments: email.images?.map((img) => ({
-        filename: img.filename,
-        content: img.content.toString("base64"),
-        content_id: img.cid,
-        content_type: img.contentType,
-      })),
+      attachments: [
+        ...(email.images ?? []).map((img) => ({
+          filename: img.filename,
+          content: img.content.toString("base64"),
+          content_id: img.cid,
+          content_type: img.contentType,
+        })),
+        ...(email.attachments ?? []).map((file) => ({
+          filename: file.filename,
+          content: file.content.toString("base64"),
+          content_type: file.contentType,
+        })),
+      ],
     }),
     signal: AbortSignal.timeout(15_000),
   });
@@ -113,13 +128,16 @@ async function sendWithSmtp(email: Email): Promise<SendResult> {
       html: email.html,
       text: email.text,
       // Imágenes dentro del correo (cid), igual que con Resend.
-      attachments: email.images?.map((img) => ({
-        filename: img.filename,
-        content: img.content,
-        contentType: img.contentType,
-        cid: img.cid,
-        contentDisposition: "inline" as const,
-      })),
+      attachments: [
+        ...(email.images ?? []).map((img) => ({
+          filename: img.filename,
+          content: img.content,
+          contentType: img.contentType,
+          cid: img.cid,
+          contentDisposition: "inline" as const,
+        })),
+        ...(email.attachments ?? []).map((file) => ({ filename: file.filename, content: file.content, contentType: file.contentType })),
+      ],
     });
     return { provider: "smtp", id: info.messageId };
   } catch (error) {
@@ -140,6 +158,10 @@ async function sendToConsole(email: Email): Promise<SendResult> {
   const file = path.join(dir, `${new Date().toISOString().replace(/[:.]/g, "-")}__${safeTo}.html`);
   await mkdir(dir, { recursive: true });
   await writeFile(file, `<!-- Para: ${email.to} · Asunto: ${email.subject} -->\n${html}`, "utf8");
+  // Los adjuntos quedan al lado, con el mismo comienzo de nombre.
+  for (const attachment of email.attachments ?? []) {
+    await writeFile(file.replace(/\.html$/, `__${attachment.filename.replace(/[^a-z0-9._-]/gi, "_")}`), attachment.content);
+  }
   const link = /https?:\/\/[^\s"'<>]+/.exec(email.text)?.[0];
   console.info(`[correo de desarrollo] Para: ${email.to} · ${email.subject}${link ? ` · ${link}` : ""} · ${file}`);
   return { provider: "console" };

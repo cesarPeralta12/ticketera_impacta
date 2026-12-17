@@ -25,7 +25,7 @@ export async function assignDoorAction(_prev: FormState, formData: FormData): Pr
 
   const session = await prisma.eventSession.findFirst({
     where: { id: String(formData.get("sessionId")), event: { organizationId } },
-    select: { id: true, venueId: true },
+    select: { id: true, venueId: true, eventId: true },
   });
   if (!session) return { error: "Elige una función." };
 
@@ -42,6 +42,8 @@ export async function assignDoorAction(_prev: FormState, formData: FormData): Pr
     update: { accessPointId: gate.id },
   });
   revalidatePath(`/usuarios/${operator.id}`);
+  // También se asigna desde la función (eventos de control: «Porteros de esta función»).
+  revalidatePath(`/eventos/${session.eventId}/funciones/${session.id}`);
   // Una segunda puerta en la misma función reemplaza a la primera: se avisa, para no creer que cubre las dos.
   const before = previous?.accessPoint;
   return {
@@ -57,10 +59,12 @@ export async function unassignDoorAction(_prev: FormState, formData: FormData): 
   const staff = await requireEditor(ROLES.users);
   const assignment = await prisma.doorAssignment.findFirst({
     where: { id: String(formData.get("assignmentId")), session: { event: organizationScope(staff) } },
+    include: { session: { select: { eventId: true } } },
   });
   if (!assignment) return { error: "Asignación no encontrada." };
   await prisma.doorAssignment.delete({ where: { id: assignment.id } });
   revalidatePath(`/usuarios/${assignment.userId}`);
+  revalidatePath(`/eventos/${assignment.session.eventId}/funciones/${assignment.sessionId}`);
   return { ok: true };
 }
 

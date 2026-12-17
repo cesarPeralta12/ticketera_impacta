@@ -54,7 +54,8 @@ export const normalizeText = (value: string) =>
 
 const ALIASES: Record<ImportColumn, string[]> = {
   session: ["funcion", "fecha", "dia", "fecha y hora"],
-  type: ["tipo de entrada", "tipo", "entrada", "sector", "categoria", "localidad"],
+  // "Tipo de acceso" y "credencial": como vienen los archivos de un evento de control (acreditaciones, staff, prensa).
+  type: ["tipo de entrada", "tipo", "entrada", "sector", "categoria", "localidad", "tipo de acceso", "acceso", "tipo de credencial"],
   name: ["nombre", "nombres", "nombre completo", "nombre y apellido", "titular", "invitado", "asistente", "comprador", "nombre del comprador", "cliente"],
   document: ["carnet", "ci", "c.i.", "c.i", "documento", "dni", "cedula", "carnet de identidad", "nro de carnet"],
   email: ["correo", "email", "e-mail", "mail", "correo electronico"],

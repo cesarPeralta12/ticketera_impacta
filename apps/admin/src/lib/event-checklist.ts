@@ -9,19 +9,75 @@ type ChecklistEvent = {
   imageUrl: string | null;
   description: string | null;
   minAge: number | null;
+  /** Evento de control: a quién le llega el reporte de accesos. */
+  accessReportEmails?: string[];
   sessions: {
     id: string;
     endsAt: Date | null;
     ticketTypes: unknown[];
     venue: { id: string; name: string; directions: string | null; mapUrl: string | null };
+    /** Evento de control: accesos cargados y porteros asignados de la función. */
+    _count?: { tickets?: number; doorAssignments?: number };
   }[];
 };
+
+/** Evento de control: no se publica en la web; se activa cuando tiene sus funciones con tipos de acceso. */
+function controlChecks(event: ChecklistEvent, venueCount: number): EventCheck[] {
+  const noun = sessionNoun(event.category);
+  const tab = (name: string) => `/eventos/${event.id}?tab=${name}`;
+  const sessionHref = (id: string) => `/eventos/${event.id}/funciones/${id}`;
+  const missingTypes = event.sessions.find((s) => s.ticketTypes.length === 0);
+  const missingEnd = event.sessions.find((s) => !s.endsAt);
+  const missingAccesses = event.sessions.find((s) => (s._count?.tickets ?? 0) === 0);
+  const missingPorters = event.sessions.find((s) => (s._count?.doorAssignments ?? 0) === 0);
+  const some = event.sessions.length > 0;
+  return [
+    { done: venueCount > 0 || some, required: true, text: "Un recinto", href: `/eventos/${event.id}/asistente/lugar`, action: "Elegir o crear" },
+    { done: some, required: true, text: `${noun.One} con día y hora`, href: `/eventos/${event.id}/asistente/lugar`, action: `Agregar ${noun.one}` },
+    {
+      done: some && !missingTypes,
+      required: true,
+      text: `Tipos de acceso en cada ${noun.one}`,
+      href: missingTypes ? sessionHref(missingTypes.id) : tab("funciones"),
+      action: "Crearlos",
+    },
+    {
+      done: some && !missingAccesses,
+      required: false,
+      text: `Accesos importados en cada ${noun.one}`,
+      href: `/eventos/${event.id}/importar`,
+      action: "Importar",
+    },
+    {
+      done: some && !missingPorters,
+      required: false,
+      text: `Porteros asignados en cada ${noun.one} (sin ellos nadie lo ve en la app)`,
+      href: missingPorters ? `${sessionHref(missingPorters.id)}#porteros` : tab("funciones"),
+      action: "Asignar",
+    },
+    {
+      done: some && !missingEnd,
+      required: false,
+      text: `Hora de fin de cada ${noun.one} (el reporte sale al terminar)`,
+      href: missingEnd ? `${sessionHref(missingEnd.id)}?tab=horarios` : tab("funciones"),
+      action: "Ponerla",
+    },
+    {
+      done: (event.accessReportEmails?.length ?? 0) > 0,
+      required: false,
+      text: "Correos que reciben el reporte de accesos",
+      href: `/eventos/${event.id}/accesos#correos`,
+      action: "Agregar",
+    },
+  ];
+}
 
 /**
  * Lo que falta para publicar un evento: lo obligatorio frena el botón de publicar; lo recomendado solo avisa. Cada
  * punto lleva a donde se completa. Lo usan la página del evento y el paso "Revisar" del asistente.
  */
 export function eventChecks(event: ChecklistEvent, venueCount: number): EventCheck[] {
+  if (event.mode === "CONTROL") return controlChecks(event, venueCount);
   const guestList = event.mode === "GUEST_LIST";
   const noun = sessionNoun(event.category);
   const tab = (name: string) => `/eventos/${event.id}?tab=${name}`;

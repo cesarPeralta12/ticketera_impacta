@@ -32,7 +32,7 @@ import {
 } from "@/lib/actions/events";
 import { SessionTimesFields } from "@/components/session-times-fields";
 import { eventChecks } from "@/lib/event-checklist";
-import { EVENT_STATUS, MODE_LABEL, OFF_WEB_BADGE, offWebLabel } from "@/lib/labels";
+import { CONTROL_BADGE, EVENT_STATUS, MODE_LABEL, OFF_WEB_BADGE, offWebLabel } from "@/lib/labels";
 import { buyerPreviewUrl } from "@/lib/preview";
 import { ROLES, allowedCategories, requireStaff } from "@/lib/session";
 import { venueChoices } from "@/lib/venue-choices";
@@ -54,7 +54,6 @@ export default async function EventDetailPage({ params, searchParams }: Props) {
   await connection();
   const staff = await requireStaff(ROLES.manage);
   const requested = (await searchParams).tab;
-  const tab: Tab = TABS.some((t) => t.key === requested) ? (requested as Tab) : "resumen";
   const event = await prisma.event.findFirst({
     where: { id: (await params).id, organizationId: staff.organization.id },
     include: {
@@ -65,7 +64,7 @@ export default async function EventDetailPage({ params, searchParams }: Props) {
         include: {
           venue: true,
           ticketTypes: { select: { capacity: true, sectionId: true, peoplePerUnit: true, section: { select: { capacity: true, seatingMode: true } } } },
-          _count: { select: { tickets: { where: { status: { in: ["VALID", "USED"] } } } } },
+          _count: { select: { tickets: { where: { status: { in: ["VALID", "USED"] } } }, doorAssignments: true } },
         },
       },
       // Funciones que la web todavía vende: sin ninguna, el evento publicado deja de verse en la web.
@@ -73,6 +72,10 @@ export default async function EventDetailPage({ params, searchParams }: Props) {
     },
   });
   if (!event) notFound();
+  // Evento de control (privado, solo iPass): sin venta, así que sin la pestaña Ventas.
+  const control = event.mode === "CONTROL";
+  const tabs = TABS.filter((t) => !(control && t.key === "ventas"));
+  const tab: Tab = tabs.some((t) => t.key === requested) ? (requested as Tab) : "resumen";
 
   const [venues, clients, suggestedUntil] = await Promise.all([
     venueChoices(staff.organization.id),
@@ -138,7 +141,7 @@ export default async function EventDetailPage({ params, searchParams }: Props) {
             {CATEGORY_LABEL[event.category]} · {MODE_LABEL[event.mode]}
             {event.cashless && " · Usa cashless"}
             {clientMode && <> · {event.client ? `Cliente: ${event.client.name}` : "Evento propio"}</>}
-            {!guestList && (
+            {!guestList && !control && (
               <>
                 {" "}
                 · <span className="font-mono">/{event.slug}</span>
@@ -152,18 +155,39 @@ export default async function EventDetailPage({ params, searchParams }: Props) {
               Vista previa ↗
             </a>
           )}
-          {!staff.readOnly && event.sessions.length > 0 && (
-            <Link href={`/eventos/${event.id}/importar`} className="btn text-xs" title="Cargar entradas vendidas por otro medio o cortesías desde una planilla">
-              Importar Excel
-            </Link>
+          {control ? (
+            <>
+              {!staff.readOnly && event.sessions.length > 0 && (
+                <Link href={`/eventos/${event.id}/importar`} className="btn text-xs" title="Cargar los accesos con los códigos que ya traen (archivo de Excel)">
+                  Importar accesos
+                </Link>
+              )}
+              <Link href={`/eventos/${event.id}/vendidas`} className="btn text-xs" title="Cada acceso cargado con su titular y su código">
+                Accesos cargados
+              </Link>
+              <Link href={`/eventos/${event.id}/accesos`} className="btn btn-dark text-xs" title="Quién entró, por qué puerta y a qué hora; el Excel y el envío por correo">
+                Reporte de accesos
+              </Link>
+              <span className={`badge ${CONTROL_BADGE}`} title="Privado: no se vende ni aparece en la web">
+                Evento de control
+              </span>
+            </>
+          ) : (
+            <>
+              {!staff.readOnly && event.sessions.length > 0 && (
+                <Link href={`/eventos/${event.id}/importar`} className="btn text-xs" title="Cargar entradas vendidas por otro medio o cortesías desde una planilla">
+                  Importar Excel
+                </Link>
+              )}
+              <Link href={`/eventos/${event.id}/vendidas`} className="btn text-xs" title="Cada entrada vendida con su comprador, su titular actual y la etapa en que se vendió">
+                Entradas vendidas
+              </Link>
+              <Link href={`/eventos/${event.id}/reporte`} className="btn text-xs">
+                Reporte
+              </Link>
+            </>
           )}
-          <Link href={`/eventos/${event.id}/vendidas`} className="btn text-xs" title="Cada entrada vendida con su comprador, su titular actual y la etapa en que se vendió">
-            Entradas vendidas
-          </Link>
-          <Link href={`/eventos/${event.id}/reporte`} className="btn text-xs">
-            Reporte
-          </Link>
-          <span className={`badge ${status.className}`}>{status.text}</span>
+          <span className={`badge ${status.className}`}>{control && event.status === "PUBLISHED" ? "Activo" : status.text}</span>
           {offWeb && <span className={`badge ${OFF_WEB_BADGE}`}>{offWeb}</span>}
         </div>
       </div>
@@ -177,7 +201,7 @@ export default async function EventDetailPage({ params, searchParams }: Props) {
       )}
 
       <nav aria-label="Secciones del evento" className="flex gap-1 overflow-x-auto overflow-y-hidden border-b border-[var(--border)]">
-        {TABS.map((t) => (
+        {tabs.map((t) => (
           <Link
             key={t.key}
             href={tabHref(t.key)}
@@ -203,7 +227,9 @@ export default async function EventDetailPage({ params, searchParams }: Props) {
                   <span>
                     <span className="block font-medium">Sigue armándolo con el asistente</span>
                     <span className="text-sm text-[var(--ink-muted)]">
-                      Lugar y fecha → entradas → revisar (con la vista previa del comprador) → publicar.
+                      {control
+                        ? "Lugar y fecha → tipos de acceso → revisar → activar. Después: importar los accesos y asignar los porteros."
+                        : "Lugar y fecha → entradas → revisar (con la vista previa del comprador) → publicar."}
                     </span>
                   </span>
                   <span className="font-mono text-sm text-[var(--accent)]">Continuar →</span>
@@ -215,17 +241,24 @@ export default async function EventDetailPage({ params, searchParams }: Props) {
                   <dd className="mt-1 text-2xl font-semibold">{event.sessions.length}</dd>
                 </div>
                 <div className="card p-4">
-                  <dt className="text-xs text-[var(--ink-dim)]">Entradas emitidas</dt>
+                  <dt className="text-xs text-[var(--ink-dim)]">{control ? "Accesos cargados" : "Entradas emitidas"}</dt>
                   <dd className="mt-1 text-2xl font-semibold">{report.issued}</dd>
                 </div>
                 <div className="card p-4">
                   <dt className="text-xs text-[var(--ink-dim)]">Ya ingresaron</dt>
                   <dd className="mt-1 text-2xl font-semibold">{report.used}</dd>
                 </div>
-                <div className="card p-4">
-                  <dt className="text-xs text-[var(--ink-dim)]">Recaudación</dt>
-                  <dd className="mt-1 text-2xl font-semibold">{formatMoney(report.revenue, report.currency)}</dd>
-                </div>
+                {control ? (
+                  <div className="card p-4">
+                    <dt className="text-xs text-[var(--ink-dim)]">Faltan ingresar</dt>
+                    <dd className="mt-1 text-2xl font-semibold">{Math.max(0, report.issued - report.used)}</dd>
+                  </div>
+                ) : (
+                  <div className="card p-4">
+                    <dt className="text-xs text-[var(--ink-dim)]">Recaudación</dt>
+                    <dd className="mt-1 text-2xl font-semibold">{formatMoney(report.revenue, report.currency)}</dd>
+                  </div>
+                )}
               </dl>
               <section className="card p-6">
                 <div className="mb-3 flex items-center justify-between gap-2">
@@ -246,7 +279,15 @@ export default async function EventDetailPage({ params, searchParams }: Props) {
                             <span className="text-[var(--ink-muted)]"> · {s.venue.name}</span>
                           </span>
                           <span className={s.ticketTypes.length ? "text-[var(--success)]" : "text-[var(--warn)]"}>
-                            {s.ticketTypes.length ? `${s._count.tickets} / ${sellableCapacity(s.ticketTypes)}` : guestList ? "sin invitados" : "sin precios"}
+                            {control
+                              ? s.ticketTypes.length
+                                ? `${s._count.tickets} accesos cargados`
+                                : "sin tipos de acceso"
+                              : s.ticketTypes.length
+                                ? `${s._count.tickets} / ${sellableCapacity(s.ticketTypes)}`
+                                : guestList
+                                  ? "sin invitados"
+                                  : "sin precios"}
                           </span>
                         </Link>
                       </li>
@@ -279,7 +320,7 @@ export default async function EventDetailPage({ params, searchParams }: Props) {
             <h2 className="eyebrow mb-4">{noun.Many}</h2>
             {event.sessions.length === 0 ? (
               <p className="mb-4 text-sm text-[var(--ink-muted)]">
-                Todavía no hay {noun.many}. Agrega {noun.a} con su día y hora y después cárgale los precios.
+                Todavía no hay {noun.many}. Agrega {noun.a} con su día y hora y después {control ? "crea sus tipos de acceso" : "cárgale los precios"}.
               </p>
             ) : (
               <ul className="mb-5 flex flex-col gap-2">
@@ -298,7 +339,11 @@ export default async function EventDetailPage({ params, searchParams }: Props) {
                           {s.queueEnabled && <span className="badge ml-2 bg-[var(--warn-soft)] text-[var(--warn)]">cola</span>}
                         </span>
                         <span className={s.ticketTypes.length ? "text-[var(--success)]" : "text-[var(--warn)]"}>
-                          {guestList
+                          {control
+                            ? s.ticketTypes.length
+                              ? `${s._count.tickets} acceso(s) cargado(s)`
+                              : "Falta crear los tipos de acceso"
+                            : guestList
                             ? s.ticketTypes.length
                               ? `${s._count.tickets} invitado(s)`
                               : "Falta cargar invitados"
@@ -357,7 +402,7 @@ export default async function EventDetailPage({ params, searchParams }: Props) {
                   </summary>
                   <ActionForm action={createSessionAction} resetOnSuccess className="flex flex-col gap-4">
                     <input type="hidden" name="eventId" value={event.id} />
-                    <SessionTimesFields category={event.category} venues={venues} defaults={suggestedTimes(event.category)} />
+                    <SessionTimesFields category={event.category} venues={venues} defaults={suggestedTimes(event.category)} hideSales={control} />
                     <button type="submit" className="btn btn-dark w-fit">
                       Agregar {noun.one}
                     </button>
@@ -457,16 +502,18 @@ export default async function EventDetailPage({ params, searchParams }: Props) {
             </section>
           )}
 
-          <section id="material" className="card scroll-mt-6 p-6">
-            <h2 className="eyebrow mb-4">Material para promotores</h2>
-            <PromoAssetsManager eventId={event.id} assets={await listPromoAssets(staff.organization.id, event.id)} />
-          </section>
+          {!control && (
+            <section id="material" className="card scroll-mt-6 p-6">
+              <h2 className="eyebrow mb-4">Material para promotores</h2>
+              <PromoAssetsManager eventId={event.id} assets={await listPromoAssets(staff.organization.id, event.id)} />
+            </section>
+          )}
 
           <section id="datos" className="card scroll-mt-6 p-6">
             <h2 className="eyebrow mb-4">Datos del evento</h2>
             <ActionForm action={updateEventAction} successMessage="Cambios guardados." className="flex flex-col gap-5">
               <input type="hidden" name="eventId" value={event.id} />
-              <EventFields defaults={event} clients={clientMode ? clients : null} categories={allowedCategories(staff)} cashlessOption={staff.platform} />
+              <EventFields defaults={event} clients={clientMode ? clients : null} categories={allowedCategories(staff)} cashlessOption={staff.platform} controlOption={staff.platform} />
               <button type="submit" className="btn btn-primary w-fit">
                 Guardar cambios
               </button>
@@ -513,7 +560,7 @@ export default async function EventDetailPage({ params, searchParams }: Props) {
         </div>
         <aside className="space-y-4 lg:sticky lg:top-6">
           <section className="card p-5">
-            <h2 className="eyebrow mb-1">Publicación</h2>
+            <h2 className="eyebrow mb-1">{control ? "Activación" : "Publicación"}</h2>
             <p className="mb-3 text-xs text-[var(--ink-muted)]">
               {doneCount} de {checks.length} listos
             </p>
@@ -548,7 +595,9 @@ export default async function EventDetailPage({ params, searchParams }: Props) {
               <ActionForm action={unpublishEventAction} className="flex flex-col gap-3">
                 <input type="hidden" name="eventId" value={event.id} />
                 <p className="text-sm text-[var(--ink-muted)]">
-                  {guestList
+                  {control
+                    ? "El evento está activo. Es privado: no aparece en la web. En la app lo ven solo los porteros asignados a cada función, y al terminar cada una llega el reporte de accesos por correo."
+                    : guestList
                     ? "El evento está activo. Con lista de invitados no aparece en el sitio público: se entra solo con invitación."
                     : offWeb
                       ? `El evento sigue publicado, pero ya no le quedan ${noun.many} a la venta (pasaron o cerró su venta online): no se muestra en el sitio público. Vuelve a aparecer si le agregas ${noun.a} nueva.`
@@ -562,11 +611,15 @@ export default async function EventDetailPage({ params, searchParams }: Props) {
               <ActionForm action={publishEventAction} className="flex flex-col gap-2">
                 <input type="hidden" name="eventId" value={event.id} />
                 <button type="submit" disabled={!ready} className="btn btn-primary w-full">
-                  {needsReview ? "Enviar a revisión" : guestList ? "Activar evento" : "Publicar evento"}
+                  {control ? "Activar evento" : needsReview ? "Enviar a revisión" : guestList ? "Activar evento" : "Publicar evento"}
                 </button>
                 <p className="text-xs text-[var(--ink-dim)]">
                   {!ready
-                    ? "Completa lo marcado con ! para poder publicar."
+                    ? `Completa lo marcado con ! para poder ${control ? "activarlo" : "publicar"}.`
+                    : control
+                      ? needsReview
+                        ? "Un evento de control lo activa iPass."
+                        : "Nunca aparece en la web: queda activo para los porteros asignados."
                     : needsReview
                       ? "iPass lo revisa y lo publica en la web."
                       : guestList

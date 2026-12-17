@@ -18,9 +18,9 @@ import { formObject, moneyField, type FormState } from "@/lib/forms";
 import { allowedCategories, requireEditor, type Staff } from "@/lib/session";
 import { logAudit } from "@/lib/audit";
 
-/** Función de la organización (con su evento) o null. */
+/** Función de la organización (con su evento) o null. Un evento de control no imprime entradas: sus accesos se importan. */
 async function ownSession(staff: Staff, sessionId: string) {
-  return prisma.eventSession.findFirst({ where: { id: sessionId, event: { organizationId: staff.organization.id } } });
+  return prisma.eventSession.findFirst({ where: { id: sessionId, event: { organizationId: staff.organization.id, mode: { not: "CONTROL" } } } });
 }
 
 async function ownBatch(staff: Staff, batchId: string) {

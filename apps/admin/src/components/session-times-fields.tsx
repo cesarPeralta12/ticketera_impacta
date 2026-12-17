@@ -45,6 +45,7 @@ export function SessionTimesFields({
   newVenueOption = false,
   timeZone,
   defaults = {},
+  hideSales = false,
 }: {
   category: string;
   /** Al crear: el recinto se elige aquí (y con él la zona horaria). */
@@ -54,6 +55,8 @@ export function SessionTimesFields({
   /** Al editar: la zona horaria del recinto de la función. */
   timeZone?: string;
   defaults?: SessionFormDefaults;
+  /** Sin «Venta online» (evento de control: no se vende). */
+  hideSales?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [values, setValues] = useState<Values>({ venueId: newVenueOption ? "" : venues?.[0]?.id, open: "publish", close: "start", ...defaults });
@@ -128,6 +131,7 @@ export function SessionTimesFields({
         </div>
       </fieldset>
 
+      {!hideSales && (
       <fieldset className="space-y-3">
         <legend className="text-sm font-medium">Venta online</legend>
         <div className="flex flex-wrap items-start gap-3">
@@ -170,6 +174,7 @@ export function SessionTimesFields({
           (preventa).
         </p>
       </fieldset>
+      )}
 
       {(steps.length > 0 || problem) && (
         <div className="rounded-md bg-[var(--surface-2)] px-4 py-3 text-sm">

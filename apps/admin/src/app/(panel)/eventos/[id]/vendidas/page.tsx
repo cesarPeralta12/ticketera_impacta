@@ -36,6 +36,7 @@ export default async function SoldTicketsPage({ params, searchParams }: Props) {
     select: {
       id: true,
       title: true,
+      mode: true,
       organization: { select: { currency: true } },
       sessions: { where: { cancelledAt: null }, orderBy: { startsAt: "asc" }, select: { id: true, startsAt: true, venue: { select: { name: true, timezone: true } } } },
     },
@@ -59,9 +60,11 @@ export default async function SoldTicketsPage({ params, searchParams }: Props) {
         <Link href={`/eventos/${event.id}`} className="text-sm text-[var(--ink-dim)] hover:text-[var(--ink)]">
           ← {event.title}
         </Link>
-        <h1 className="mt-1 text-2xl font-semibold tracking-tight">Entradas vendidas</h1>
+        <h1 className="mt-1 text-2xl font-semibold tracking-tight">{event.mode === "CONTROL" ? "Accesos cargados" : "Entradas vendidas"}</h1>
         <p className="text-sm text-[var(--ink-muted)]">
-          Cada entrada con su comprador, su titular actual y la etapa en que se vendió. Entra a una para ver su historia completa.
+          {event.mode === "CONTROL"
+            ? "Evento de control: cada acceso importado con su titular. Entra a uno para ver su historia completa (lecturas en la puerta)."
+            : "Cada entrada con su comprador, su titular actual y la etapa en que se vendió. Entra a una para ver su historia completa."}
           {!showNames && " Los nombres y carnets completos solo los ve el superadmin de iPass."}
         </p>
       </div>

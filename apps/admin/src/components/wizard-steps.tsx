@@ -10,8 +10,11 @@ export const WIZARD_STEPS = [
 
 export type WizardStep = (typeof WIZARD_STEPS)[number]["key"];
 
+/** En un evento de control, los pasos se llaman distinto: tipos de acceso y activar. */
+const CONTROL_LABEL: Partial<Record<WizardStep, string>> = { entradas: "Tipos de acceso", publicar: "Activar" };
+
 /** Los 5 pasos para armar un evento, con el actual marcado. Los anteriores se pueden volver a abrir. */
-export function WizardSteps({ eventId, current }: { eventId?: string; current: WizardStep }) {
+export function WizardSteps({ eventId, current, control = false }: { eventId?: string; current: WizardStep; control?: boolean }) {
   const index = WIZARD_STEPS.findIndex((s) => s.key === current);
   const href = (key: WizardStep) => (!eventId ? null : key === "datos" ? `/eventos/${eventId}?tab=configuracion` : `/eventos/${eventId}/asistente/${key}`);
   return (
@@ -33,7 +36,9 @@ export function WizardSteps({ eventId, current }: { eventId?: string; current: W
               >
                 {state === "done" ? "✓" : i + 1}
               </span>
-              <span className={state === "current" ? "font-semibold" : state === "next" ? "text-[var(--ink-dim)]" : ""}>{step.label}</span>
+              <span className={state === "current" ? "font-semibold" : state === "next" ? "text-[var(--ink-dim)]" : ""}>
+                {(control && CONTROL_LABEL[step.key]) || step.label}
+              </span>
             </>
           );
           return (
