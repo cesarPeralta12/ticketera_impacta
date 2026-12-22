@@ -111,6 +111,8 @@ export default async function EntriesPage({ searchParams }: Props) {
         },
         accessPoint: { select: { name: true } },
         operator: { select: { name: true } },
+        zone: { select: { name: true } },
+        wristband: { select: { code: true } },
       },
     }),
     prisma.accessScan.count({
@@ -330,6 +332,12 @@ export default async function EntriesPage({ searchParams }: Props) {
                     >
                       {s.result === "ACCEPTED" && s.movement && s.movement !== "ENTRY" ? MOVEMENT_LABEL[s.movement] : SCAN_LABEL[s.result]}
                     </span>
+                    {s.credential === "WRISTBAND" && (
+                      <p className="text-xs text-[var(--ink-dim)]">
+                        Con la manilla{s.wristband ? ` ${s.wristband.code}` : ""}
+                        {s.zone ? ` · ${s.zone.name}` : ""}
+                      </p>
+                    )}
                   </td>
                 </tr>
               );

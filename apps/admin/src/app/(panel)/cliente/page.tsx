@@ -11,7 +11,7 @@ export const metadata: Metadata = { title: "Mis eventos" };
 /** Eventos del cliente con el espacio abierto ahora, con lo emitido y lo ingresado. */
 async function openEvents(organizationId: string, clientId: string) {
   const events = await prisma.event.findMany({
-    where: { organizationId, clientId, clientAccessEnabled: true, clientAccessUntil: { gt: new Date() } },
+    where: { organizationId, clientId, mode: { not: "CONTROL" }, clientAccessEnabled: true, clientAccessUntil: { gt: new Date() } },
     include: {
       sessions: {
         where: { cancelledAt: null },

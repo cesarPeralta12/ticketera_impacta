@@ -34,6 +34,17 @@ describe("parseImportTable", () => {
     expect(errors[3]!.message).toContain("repetido (fila 3)");
   });
 
+  it("el mismo carnet en dos funciones vale; en la misma función (escrita «2» o «2. vie…») es repetido", () => {
+    const { rows, errors } = parseImportTable([
+      ["Función", "Tipo de entrada", "Nombre", "Carnet"],
+      ["1. jue, 17 dic", "General", "Ana", "5544"],
+      ["2. vie, 18 dic", "General", "Ana", "5544"],
+      ["2", "General", "Ana otra vez", "55 44"],
+    ]);
+    expect(rows.map((r) => r.line)).toEqual([2, 3]);
+    expect(errors).toEqual([{ line: 4, message: "El carnet 55 44 está repetido (fila 3)." }]);
+  });
+
   it("exige los títulos", () => {
     expect(parseImportTable([["Juan", "General"]]).errors[0]!.message).toContain("títulos");
   });

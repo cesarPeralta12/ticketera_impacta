@@ -33,6 +33,9 @@ export type ImportRow = {
   /** Entrada que ya existe fuera de iPass: su código tal como viene en el archivo y la clave con la que se compara. */
   externalCode?: string | null;
   externalKey?: string | null;
+  /** Evento con «Manillas con QR»: el código impreso en la manilla de esta persona y la clave con la que se lee. */
+  wristbandCode?: string | null;
+  wristbandKey?: string | null;
 };
 
 /**
@@ -126,7 +129,8 @@ export function parseImportTable(table: string[][]): { rows: ImportRow[]; errors
     if (email && !EMAIL.test(email)) problems.push(`correo inválido (${email})`);
     if (amount === null) problems.push(`monto inválido (${cell("amount")}): usa solo números, ej. 150 o 150,50`);
     if (document) {
-      const key = normalizeText(document).replace(/[^a-z0-9]/g, "");
+      // Repetido dentro de la misma función: la misma persona puede tener entrada para dos funciones del evento.
+      const key = `${sessionKeyOf(cell("session"))}\n${normalizeText(document).replace(/[^a-z0-9]/g, "")}`;
       const previous = documents.get(key);
       if (previous !== undefined) problems.push(`el carnet ${document} está repetido (fila ${previous})`);
       else documents.set(key, line);
@@ -153,6 +157,13 @@ export function parseImportTable(table: string[][]): { rows: ImportRow[]; errors
 }
 
 const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** La función de una fila para comparar repetidos: "2", "2." y "2. vie, 18 dic…" son la misma (como en matchImportSession). */
+function sessionKeyOf(value: string): string {
+  const text = value.trim();
+  const numbered = /^(\d{1,3})\s*(?:[.)\-]|$)/.exec(text);
+  return numbered && !/^\d{4}-/.test(text) ? `#${Number(numbered[1])}` : normalizeText(text);
+}
 
 /**
  * CSV de Excel en español (punto y coma), con coma o con tabuladores (pegado). Respeta las comillas: un nombre

@@ -3,7 +3,7 @@ import Link from "next/link";
 import { connection } from "next/server";
 import { formatCode, formatDateTime, formatMoney, normalizeExternalCode } from "@ticketera/core";
 import { prisma } from "@ticketera/db";
-import { CHANNEL_LABEL, CONTROL_BADGE, EVENT_STATUS, TICKET_STATUS } from "@/lib/labels";
+import { CHANNEL_LABEL, CONTROL_BADGE, EVENT_STATUS, ticketStatusLabel } from "@/lib/labels";
 import { ROLES, eventScope, requireStaff } from "@/lib/session";
 
 export const metadata: Metadata = { title: "Buscar" };
@@ -58,10 +58,14 @@ export default async function SearchPage({ searchParams }: Props) {
             ? prisma.ticket.findMany({
                 where: {
                   session: { event: scope },
-                  OR: [...(isCode ? [{ code }] : []), ...(externalKey ? [{ externalKey }, { externalCode: { equals: q, mode: "insensitive" as const } }] : [])],
+                  OR: [
+                    ...(isCode ? [{ code }] : []),
+                    // Código del proveedor, o el de la manilla con QR vinculada (también una que ya se cambió).
+                    ...(externalKey ? [{ externalKey }, { externalCode: { equals: q, mode: "insensitive" as const } }, { wristbands: { some: { key: externalKey } } }] : []),
+                  ],
                 },
                 take: LIMIT,
-                select: { code: true, status: true, holderName: true, ticketType: { select: { name: true } }, session: { select: { event: { select: { title: true } } } } },
+                select: { code: true, status: true, holderName: true, ticketType: { select: { name: true } }, session: { select: { event: { select: { title: true, mode: true } } } } },
               })
             : [],
           prisma.order.groupBy({
@@ -79,7 +83,7 @@ export default async function SearchPage({ searchParams }: Props) {
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Buscar</h1>
         <form className="mt-3 flex gap-2" role="search">
-          <input name="q" defaultValue={q} autoFocus placeholder="Evento, código de orden o de entrada, comprador, correo o carnet" className="field flex-1" />
+          <input name="q" defaultValue={q} autoFocus placeholder="Evento, código de orden, entrada o manilla, comprador, correo o carnet" className="field flex-1" />
           <button type="submit" className="btn btn-dark">
             Buscar
           </button>
@@ -121,7 +125,9 @@ export default async function SearchPage({ searchParams }: Props) {
                   <span>
                     <span className="font-mono">{formatCode(t.code)}</span> · {t.holderName ?? "—"} · {t.ticketType.name} · {t.session.event.title}
                   </span>
-                  <span className={`badge ${TICKET_STATUS[t.status].className}`}>{TICKET_STATUS[t.status].text}</span>
+                  <span className={`badge ${ticketStatusLabel(t.status, t.session.event.mode === "CONTROL").className}`}>
+                    {ticketStatusLabel(t.status, t.session.event.mode === "CONTROL").text}
+                  </span>
                 </Link>
               </li>
             ))}

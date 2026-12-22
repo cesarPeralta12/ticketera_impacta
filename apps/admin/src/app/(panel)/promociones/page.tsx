@@ -22,7 +22,8 @@ export default async function PromosPage({ searchParams }: { searchParams: Promi
   const [allRows, events, promoterAccounts] = await Promise.all([
     listPromoCodes(staff.organization.id, now),
     prisma.event.findMany({
-      where: { organizationId: staff.organization.id, status: { not: "CANCELLED" } },
+      // Un evento de control no vende: no lleva promociones.
+      where: { organizationId: staff.organization.id, status: { not: "CANCELLED" }, mode: { not: "CONTROL" } },
       orderBy: { createdAt: "desc" },
       select: { id: true, title: true },
     }),

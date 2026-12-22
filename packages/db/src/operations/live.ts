@@ -1,7 +1,16 @@
 import { isTablesLayout, mapItemsOf } from "@ticketera/core";
 import { prisma } from "../client";
 
-export type LiveScan = { at: string; result: string; gate: string | null; operator: string | null; device: string | null; method: string | null };
+export type LiveScan = {
+  at: string;
+  result: string;
+  gate: string | null;
+  operator: string | null;
+  device: string | null;
+  method: string | null;
+  /** Se leyó la manilla vinculada y no la entrada (eventos con «Manillas con QR»). */
+  wristband: boolean;
+};
 
 export type LiveTicket = {
   id: string;
@@ -87,6 +96,7 @@ export async function getLiveAccess(sessionId: string) {
         accessPoint: { select: { name: true } },
         operator: { select: { name: true } },
         movement: true,
+        credential: true,
       },
     }),
   ]);
@@ -98,6 +108,7 @@ export async function getLiveAccess(sessionId: string) {
     operator: s.operator?.name ?? null,
     device: s.deviceId,
     method: s.method,
+    wristband: s.credential === "WRISTBAND",
   });
 
   const entryByTicket = new Map<string, LiveScan>();

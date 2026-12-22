@@ -159,7 +159,7 @@ export async function analyzeExternalFileAction(formData: FormData): Promise<Ext
     rowCount: table.slice(headerRow + 1).filter((row) => row.some((cell) => cell.trim() !== "")).length,
     preview: table.slice(0, Math.max(headerRow + 6, 10)).map((row) => row.slice(0, 40).map((cell) => cell.replace(LONG_NUMBER_MARK, "").slice(0, 80))),
     columns,
-    suggested: suggestMapping(columns),
+    suggested: { ...suggestMapping(columns), ...(event.wristbandAccess ? {} : { wristband: undefined }) },
   };
 }
 
@@ -209,6 +209,7 @@ export async function createExternalImportAction(_prev: FormState, formData: For
   const width = Math.max(0, ...read.table.map((row) => row.length));
   const mapping = readMapping(String(formData.get("mapping") ?? ""), width, read.table.length);
   if (!mapping) return { error: "El emparejamiento de columnas no es válido: vuelve a elegir las columnas." };
+  if (!event.wristbandAccess) delete mapping.columns.wristband;
   if (mapping.columns.code === undefined) return { error: "Elige qué columna es el código de la entrada." };
   if (mapping.columns.type === undefined && !mapping.fixed.type) return { error: "Elige qué columna es el tipo de entrada, o un tipo para todas." };
   const readMethod = formData.get("readMethod") === "BARCODE" ? "BARCODE" : "QR";

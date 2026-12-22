@@ -87,4 +87,53 @@ describe("importar con cualquier formato", () => {
       ["Sin código", null],
     ]);
   });
+
+  it("la misma credencial (código y carnet) en dos funciones vale; repetida en la misma función, no", () => {
+    const file = [
+      ["Código", "Nombre", "Carnet", "Función"],
+      ["C-001", "Ana Pérez", "4455667", "Día 1"],
+      ["C-001", "Ana Pérez", "4455667", "Día 2"],
+      ["c001", "Otra", "", "Día 2"],
+      ["C-002", "Luis", "4455667", "Día 1"],
+    ];
+    const { rows, errors } = parseMappedTable(file, {
+      headerRow: 0,
+      columns: { code: 0, name: 1, document: 2, session: 3 },
+      fixed: { type: "Prensa" },
+      values: { session: { [valueKey("Día 1")]: "s1", [valueKey("Día 2")]: "s2" } },
+      codeRule: DEFAULT_CODE_RULE,
+    });
+    expect(rows.map((r) => [r.line, r.session, r.externalKey])).toEqual([
+      [2, "s1", "C001"],
+      [3, "s2", "C001"],
+    ]);
+    expect(errors.map((e) => [e.line, e.message])).toEqual([
+      [4, "El código c001 está repetido (fila 3)."],
+      [5, "El carnet 4455667 está repetido (fila 2)."],
+    ]);
+  });
+
+  it("reconoce la columna de la manilla y revisa que no se repita ni se confunda con una entrada", () => {
+    const file = [
+      ["Código de acceso", "Nombre", "Código de manilla"],
+      ["C-001", "Ana", "MN-0001"],
+      ["C-002", "Luis", "mn 0001"],
+      ["C-003", "Marta", ""],
+      ["C-004", "Juan", "12"],
+      ["C-005", "Iris", "C-003"],
+      ["C-006", "Ivo", "https://manillas.bo/w/MN-0006"],
+    ];
+    expect(suggestMapping(summarizeColumns(file, 0))).toMatchObject({ code: 0, name: 1, wristband: 2 });
+    const { rows, errors } = parseMappedTable(file, { headerRow: 0, columns: { code: 0, name: 1, wristband: 2 }, fixed: { type: "Prensa" }, values: {}, codeRule: DEFAULT_CODE_RULE });
+    expect(rows.map((r) => [r.name, r.wristbandKey ?? null])).toEqual([
+      ["Ana", "MN0001"],
+      ["Marta", null],
+      ["Ivo", "MN0006"],
+    ]);
+    expect(errors.map((e) => [e.line, e.message])).toEqual([
+      [3, "La manilla mn 0001 está repetida (fila 2)."],
+      [5, "El código de manilla «12» no sirve: es muy corto o no se puede leer."],
+      [6, "La manilla C-003 tiene el mismo código que la entrada de la fila 4."],
+    ]);
+  });
 });

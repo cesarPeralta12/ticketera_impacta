@@ -19,8 +19,18 @@ import { INACTIVE_CONTROL, type DoorStaff } from "./mobile";
 import { expireTimedTickets } from "./nightlife";
 import { canSellSession, salesAccess, sellableSessionsWhere } from "./sales-scope";
 import { requireEnv } from "./shared";
+import { findWristband } from "./wristband-reading";
 
-export type RedeemStaff = Pick<DoorStaff, "id" | "role" | "organizationId">;
+export type RedeemStaff = Pick<DoorStaff, "id" | "role" | "organizationId"> & {
+  /** La cuenta trabaja desde el panel (no desde la app): ver managesFromPanel. */
+  panel?: boolean;
+};
+
+/**
+ * Desde el panel, el dueño y los administradores ya manejan los eventos de control (cargan los accesos y ven los
+ * reportes), así que también pueden vincular sus manillas con QR. En la app, solo las cuentas asignadas a la función.
+ */
+const managesFromPanel = (staff: RedeemStaff) => staff.panel === true && (staff.role === "OWNER" || staff.role === "ADMIN");
 
 /**
  * ¿La cuenta puede canjear entradas por tarjeta? El dueño y los administradores, siempre; un cajero o un portero, solo
@@ -41,11 +51,12 @@ export async function canRedeemSession(staff: RedeemStaff, sessionId: string) {
   if (!(await canRedeemNfc(staff))) return false;
   const session = await prisma.eventSession.findFirst({
     where: { id: sessionId, cancelledAt: null, event: { organizationId: staff.organizationId, status: { not: "CANCELLED" } }, NOT: { event: INACTIVE_CONTROL } },
-    select: { id: true, eventId: true, event: { select: { mode: true } } },
+    select: { id: true, eventId: true, event: { select: { mode: true, wristbandAccess: true } } },
   });
   if (!session) return false;
-  // Un portero, solo en las funciones que tiene asignadas para la puerta. En un evento de control, cualquier cuenta.
-  if (staff.role === "OPERATOR" || session.event.mode === "CONTROL") {
+  // Un portero, solo en las funciones que tiene asignadas para la puerta. En un evento de control, cualquier cuenta (salvo
+  // quien lo administra desde el panel y tiene que entregar sus manillas con QR).
+  if (staff.role === "OPERATOR" || (session.event.mode === "CONTROL" && !(session.event.wristbandAccess && managesFromPanel(staff)))) {
     return (await prisma.doorAssignment.count({ where: { userId: staff.id, sessionId } })) > 0;
   }
   if (staff.role !== "CASHIER") return true;
@@ -54,7 +65,7 @@ export async function canRedeemSession(staff: RedeemStaff, sessionId: string) {
 
 /**
  * Funciones en las que la cuenta puede canjear: las recientes y próximas (publicadas o no) que tienen algún tipo de
- * entrada con NFC. Un cajero con «solo lo asignado» y un portero ven solo las suyas.
+ * entrada con NFC o cuyo evento usa manillas con QR. Un cajero con «solo lo asignado» y un portero ven solo las suyas.
  */
 export async function redeemSessions(staff: RedeemStaff, now = new Date()) {
   if (!(await canRedeemNfc(staff))) return [];
@@ -67,16 +78,29 @@ export async function redeemSessions(staff: RedeemStaff, now = new Date()) {
   return prisma.eventSession.findMany({
     where: {
       // El alcance de la cuenta y, en un evento de control, que esté asignada a esa función (los dos pueden traer su OR).
-      AND: [scope, { OR: [{ event: { mode: { not: "CONTROL" } } }, { doorAssignments: { some: { userId: staff.id } } }] }],
+      AND: [
+        scope,
+        {
+          OR: [
+            { event: { mode: { not: "CONTROL" } } },
+            { doorAssignments: { some: { userId: staff.id } } },
+            ...(managesFromPanel(staff) ? [{ event: { wristbandAccess: true } }] : []),
+          ],
+        },
+        { OR: [{ ticketTypes: { some: { accessMethods: { has: "NFC" } } } }, { event: { wristbandAccess: true } }] },
+      ],
       cancelledAt: null,
       startsAt: { gt: new Date(now.getTime() - 48 * 60 * 60_000) },
       event: { organizationId: staff.organizationId, status: { not: "CANCELLED" } },
       NOT: { event: INACTIVE_CONTROL },
-      ticketTypes: { some: { accessMethods: { has: "NFC" } } },
     },
     orderBy: { startsAt: "asc" },
     take: 50,
-    include: { event: { select: { title: true, status: true } }, venue: { select: { name: true, timezone: true } } },
+    include: {
+      event: { select: { title: true, status: true, mode: true, wristbandAccess: true } },
+      venue: { select: { name: true, timezone: true } },
+      ticketTypes: { select: { accessMethods: true } },
+    },
   });
 }
 
@@ -88,13 +112,18 @@ export type RedeemTicket = {
   seat: string | null;
   /** Número de serie de la tarjeta que ya tiene (cambiarla es una reposición). */
   currentUid: string | null;
+  /** Admite una tarjeta o manilla NFC (su tipo la tiene activada y todavía no ingresó). */
+  nfc: boolean;
+  /** El evento usa manillas con QR, y la que ya tiene vinculada (cambiarla es una reposición). */
+  qrWristbands: boolean;
+  currentWristband: string | null;
   /** Se puede vincular, pero hay algo que avisar (ej. impresa sin vender). */
   notice: string | null;
 };
 
 export type RedeemLookup =
   | { ok: true; ticket: RedeemTicket }
-  | { ok: false; reason: "FORBIDDEN" | "NOT_FOUND" | "WRONG_SESSION" | "CANCELLED" | "USED" | "NFC_NOT_ENABLED" | "QR_NOT_VALID" };
+  | { ok: false; reason: "FORBIDDEN" | "NOT_FOUND" | "IS_WRISTBAND" | "WRONG_SESSION" | "CANCELLED" | "USED" | "NFC_NOT_ENABLED" | "QR_NOT_VALID" };
 
 /**
  * La entrada que corresponde a lo leído en el mostrador: el QR o código de barras de iPass, el código escrito o el de un
@@ -113,7 +142,9 @@ export async function findTicketForRedeem(staff: RedeemStaff, sessionId: string,
 
   const external = async () => (dynamic ? null : ((await findExternalTicket(sessionId, input))?.id ?? null));
   const include = {
-    ticketType: { select: { name: true, accessMethods: true, qrMode: true } },
+    ticketType: { select: { name: true, accessMethods: true, qrMode: true, zones: { select: { internal: true } } } },
+    session: { select: { event: { select: { wristbandAccess: true } } } },
+    wristbands: { where: { activeKey: { not: null } }, select: { code: true } },
     seat: { select: { label: true } },
     order: { select: { buyerName: true, buyerDocument: true } },
     credit: { select: { tableNumber: true, seat: { select: { label: true } } } },
@@ -124,7 +155,8 @@ export async function findTicketForRedeem(staff: RedeemStaff, sessionId: string,
     const id = await external();
     ticket = id ? await prisma.ticket.findUnique({ where: { id }, include }) : null;
   }
-  if (!ticket) return { ok: false, reason: "NOT_FOUND" };
+  // Se leyó la manilla en vez de la entrada: se dice, para que pidan el QR correcto.
+  if (!ticket) return { ok: false, reason: (await findWristband(sessionId, input)) ? "IS_WRISTBAND" : "NOT_FOUND" };
 
   // Una entrada de otra organización no existe para esta cuenta; una de otra función de las suyas, se dice.
   if (ticket.sessionId !== sessionId) {
@@ -145,8 +177,11 @@ export async function findTicketForRedeem(staff: RedeemStaff, sessionId: string,
   }
 
   if (ticket.status === "CANCELLED" || ticket.printState === "VOID") return { ok: false, reason: "CANCELLED" };
-  if (ticket.status === "USED") return { ok: false, reason: "USED" };
-  if (!ticket.ticketType.accessMethods.includes("NFC")) return { ok: false, reason: "NFC_NOT_ENABLED" };
+  // Una manilla con QR se puede entregar también después de la puerta principal; una tarjeta NFC, solo antes de ingresar.
+  const qrWristbands = ticket.session.event.wristbandAccess;
+  if (ticket.status === "USED" && !qrWristbands) return { ok: false, reason: "USED" };
+  const nfcType = ticket.ticketType.accessMethods.includes("NFC");
+  if (!nfcType && !qrWristbands) return { ok: false, reason: "NFC_NOT_ENABLED" };
 
   const unsold = ticket.printBatch !== null && !printedOpensDoor(ticket.printBatch.mode, (ticket.printState ?? "STOCK") as PrintStateName);
   return {
@@ -158,7 +193,14 @@ export async function findTicketForRedeem(staff: RedeemStaff, sessionId: string,
       type: ticket.ticketType.name,
       seat: tableLabel(ticket.ticketType.name, ticket.credit?.tableNumber, ticket.credit?.seat?.label) ?? ticket.seat?.label ?? null,
       currentUid: ticket.nfcUid,
-      notice: unsold ? "Entrada impresa sin vender: la puerta no la dejará pasar hasta que se marque como vendida." : null,
+      nfc: nfcType && ticket.status === "VALID",
+      qrWristbands,
+      currentWristband: ticket.wristbands[0]?.code ?? null,
+      notice: unsold
+        ? "Entrada impresa sin vender: la puerta no la dejará pasar hasta que se marque como vendida."
+        : qrWristbands && ticket.ticketType.zones.length > 0 && !ticket.ticketType.zones.some((z) => z.internal)
+          ? "Este tipo de entrada no incluye ninguna zona interna: su manilla no abrirá ninguna puerta."
+          : null,
     },
   };
 }

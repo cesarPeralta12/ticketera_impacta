@@ -7,11 +7,13 @@ import { getImportContext, listImportBatches, listImportFormats, prisma } from "
 import { ActionForm } from "@/components/action-form";
 import { uploadImportAction } from "@/lib/actions/imports";
 import { IMPORT_STATUS } from "@/lib/labels";
-import { ROLES, requireStaff, visibleEvent } from "@/lib/session";
+import { ROLES, isControlEventFor, requireStaff, visibleEvent } from "@/lib/session";
 import { Help } from "@/components/help";
 import { ExternalImport, type TypeChoice } from "./external-import";
 
-export const metadata: Metadata = { title: "Importar entradas" };
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
+  return { title: (await isControlEventFor((await params).id)) ? "Importar accesos" : "Importar entradas" };
+}
 
 type Props = { params: Promise<{ id: string }> };
 
@@ -136,7 +138,13 @@ export default async function ImportPage({ params }: Props) {
               <p className="rounded-md bg-[var(--warn-soft)] px-3 py-2 text-xs text-[var(--warn)]">
                 Los teléfonos de puerta necesitan la app de puerta <strong>1.8.0</strong> o más nueva para leer estos códigos.
               </p>
-              <ExternalImport control eventId={event.id} sessions={active.map((s) => s.label)} types={typeChoices} sections={generalSections} formats={formats.map((f) => ({ id: f.id, name: f.name, sourceName: f.sourceName, readMethod: f.readMethod === "BARCODE" ? "BARCODE" : "QR", mapping: f.mapping as unknown as ImportMapping, titles: f.titles as Record<string, string> }))} />
+              {event.wristbandAccess && (
+                <p className="text-sm text-[var(--ink-muted)]">
+                  Este evento usa manillas con QR: si el archivo trae el código de la manilla de cada persona, queda vinculada al confirmar. Es
+                  opcional; las que falten se vinculan después, una por una.
+                </p>
+              )}
+              <ExternalImport control wristbands={event.wristbandAccess} eventId={event.id} sessions={active.map((s) => s.label)} types={typeChoices} sections={generalSections} formats={formats.map((f) => ({ id: f.id, name: f.name, sourceName: f.sourceName, readMethod: f.readMethod === "BARCODE" ? "BARCODE" : "QR", mapping: f.mapping as unknown as ImportMapping, titles: f.titles as Record<string, string> }))} />
             </section>
           )}
         </>
@@ -221,7 +229,13 @@ export default async function ImportPage({ params }: Props) {
                 ))}
                 : eliges las butacas en el mapa, por rango («A 1-20») o arrastrando.
               </p>
-              <ExternalImport eventId={event.id} sessions={active.map((s) => s.label)} types={typeChoices} sections={generalSections} formats={formats.map((f) => ({ id: f.id, name: f.name, sourceName: f.sourceName, readMethod: f.readMethod === "BARCODE" ? "BARCODE" : "QR", mapping: f.mapping as unknown as ImportMapping, titles: f.titles as Record<string, string> }))} />
+              {event.wristbandAccess && (
+                <p className="text-sm text-[var(--ink-muted)]">
+                  Este evento usa manillas con QR: si el archivo trae el código de la manilla de cada persona, queda vinculada al confirmar. Es
+                  opcional; las que falten se vinculan después, una por una.
+                </p>
+              )}
+              <ExternalImport wristbands={event.wristbandAccess} eventId={event.id} sessions={active.map((s) => s.label)} types={typeChoices} sections={generalSections} formats={formats.map((f) => ({ id: f.id, name: f.name, sourceName: f.sourceName, readMethod: f.readMethod === "BARCODE" ? "BARCODE" : "QR", mapping: f.mapping as unknown as ImportMapping, titles: f.titles as Record<string, string> }))} />
             </section>
           )}
         </>

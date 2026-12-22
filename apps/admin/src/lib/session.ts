@@ -204,6 +204,14 @@ export function eventScope(staff: Staff) {
   return isGlobalView(staff) ? {} : { organizationId: staff.organization.id };
 }
 
+/** ¿Es de control un evento que este usuario puede ver? Para el título de la pestaña (accesos en vez de entradas). */
+export async function isControlEventFor(eventId: string) {
+  const staff = await currentStaff();
+  if (!staff) return false;
+  const event = await prisma.event.findFirst({ where: { id: eventId, ...eventScope(staff) }, select: { mode: true } });
+  return event?.mode === "CONTROL";
+}
+
 /**
  * Evento que este usuario puede ver: cualquiera de la organización para IMPACTA; para un
  * cliente, solo los suyos y solo mientras su espacio temporal esté abierto.
@@ -212,7 +220,8 @@ export async function visibleEvent(staff: Staff, eventId: string) {
   const event = await prisma.event.findFirst({ where: { id: eventId, organizationId: staff.organization.id } });
   if (!event) return null;
   if (can(staff, ROLES.manage)) return event;
-  if (staff.role === "CLIENT" && staff.client && event.clientId === staff.client.id && clientAccessOpen(event)) {
+  // Un evento de control es solo de iPass: el cliente no lo ve aunque le hayan abierto el espacio antes de pasarlo a control.
+  if (staff.role === "CLIENT" && staff.client && event.clientId === staff.client.id && event.mode !== "CONTROL" && clientAccessOpen(event)) {
     return event;
   }
   return null;

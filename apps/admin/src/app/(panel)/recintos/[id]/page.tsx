@@ -32,6 +32,8 @@ export const metadata: Metadata = { title: "Recinto" };
 type Props = { params: Promise<{ id: string }>; searchParams: Promise<{ editor?: string }> };
 
 /** Los editores del mapa van en pestañas (uno a la vez) para que la página no sea interminable. */
+const INTERNAL_ZONE_HINT = "En los eventos con «Manillas con QR», las puertas de esta zona leen la manilla. Las demás leen la entrada.";
+
 type EditorTab = "boliche" | "plano" | "zonas" | "butacas" | "mesas";
 
 export default async function VenuePage({ params, searchParams }: Props) {
@@ -400,7 +402,8 @@ export default async function VenuePage({ params, searchParams }: Props) {
         <p className="mb-4 text-sm text-[var(--ink-muted)]">
           Opcional. Para recintos con áreas que se controlan aparte (Exterior, General, VIP, Súper VIP): cada puerta da a una
           zona, cada tipo de entrada dice qué zonas abre y en vivo ves cuántas personas hay en cada una. El nivel ordena de
-          afuera (0) hacia adentro.
+          afuera (0) hacia adentro. Marca como <strong>zona interna</strong> las que en un evento con «Manillas con QR» se abren con la
+          manilla y no con la entrada (VIP, camerinos, backstage); en los demás eventos no cambia nada.
         </p>
         {venue.zones.length > 0 && (
           <ul className="mb-5 flex flex-col gap-2">
@@ -422,6 +425,9 @@ export default async function VenuePage({ params, searchParams }: Props) {
                   </label>
                   <label className="flex items-center gap-1.5 self-center text-xs" title="Con el aforo lleno, la puerta no deja entrar a la zona hasta que salga alguien. Sin marcar, el aforo solo informa.">
                     <input type="checkbox" name="blockWhenFull" defaultChecked={zone.blockWhenFull} className="accent-[var(--accent)]" /> Bloquear al llenarse
+                  </label>
+                  <label className="flex items-center gap-1.5 self-center text-xs" title={INTERNAL_ZONE_HINT}>
+                    <input type="checkbox" name="internal" defaultChecked={zone.internal} className="accent-[var(--accent)]" /> Zona interna
                   </label>
                   <label className="label">
                     Color
@@ -462,6 +468,9 @@ export default async function VenuePage({ params, searchParams }: Props) {
           </label>
           <label className="flex items-center gap-1.5 self-center text-xs" title="Con el aforo lleno, la puerta no deja entrar a la zona hasta que salga alguien.">
             <input type="checkbox" name="blockWhenFull" className="accent-[var(--accent)]" /> Bloquear al llenarse
+          </label>
+          <label className="flex items-center gap-1.5 self-center text-xs" title={INTERNAL_ZONE_HINT}>
+            <input type="checkbox" name="internal" className="accent-[var(--accent)]" /> Zona interna
           </label>
           <label className="label">
             Color
@@ -519,6 +528,7 @@ export default async function VenuePage({ params, searchParams }: Props) {
                         {venue.zones.map((z) => (
                           <option key={z.id} value={z.id}>
                             Da a: {z.name}
+                            {z.internal ? " (interna)" : ""}
                           </option>
                         ))}
                       </select>

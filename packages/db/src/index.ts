@@ -16,6 +16,8 @@ export * from "./operations/mobile";
 export * from "./operations/nfc-cards";
 export * from "./operations/nfc-redeem";
 export * from "./operations/wristbands";
+export * from "./operations/wristband-reading";
+export * from "./operations/qr-wristbands";
 export * from "./operations/nightlife";
 export * from "./operations/orders";
 export * from "./operations/printed";

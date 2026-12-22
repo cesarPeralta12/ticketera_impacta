@@ -6,10 +6,12 @@ import { formatCode, formatDateTime, formatMoney } from "@ticketera/core";
 import { listSoldTickets, prisma, type TicketStatus } from "@ticketera/db";
 import { FilterForm } from "@/components/filter-form";
 import { PAGE_SIZE, Pager, pageFrom } from "@/components/pager";
-import { CHANNEL_LABEL, TICKET_STATUS } from "@/lib/labels";
-import { ROLES, eventScope, isGlobalView, requireStaff } from "@/lib/session";
+import { CHANNEL_LABEL, ticketStatusLabel } from "@/lib/labels";
+import { ROLES, eventScope, isControlEventFor, isGlobalView, requireStaff } from "@/lib/session";
 
-export const metadata: Metadata = { title: "Entradas vendidas" };
+export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
+  return { title: (await isControlEventFor((await params).id)) ? "Accesos cargados" : "Entradas vendidas" };
+}
 
 type Props = { params: Promise<{ id: string }>; searchParams: Promise<{ q?: string; noche?: string; estado?: string; manos?: string; pagina?: string }> };
 
@@ -130,7 +132,7 @@ export default async function SoldTicketsPage({ params, searchParams }: Props) {
               </tr>
             )}
             {rows.map((t) => {
-              const st = TICKET_STATUS[t.status];
+              const st = ticketStatusLabel(t.status, event.mode === "CONTROL");
               return (
                 <tr key={t.id} className="align-top">
                   <td data-label="Entrada" className="px-4 py-2.5">
@@ -141,6 +143,7 @@ export default async function SoldTicketsPage({ params, searchParams }: Props) {
                       {t.typeName} · {formatDateTime(t.startsAt, t.timezone)}
                     </p>
                     {t.externalCode && <p className="text-xs text-[var(--ink-dim)]">Proveedor: {t.externalCode}</p>}
+                    {t.wristband && <p className="text-xs text-[var(--ink-dim)]">Manilla: {t.wristband}</p>}
                   </td>
                   <td data-label="Comprador" className="px-4 py-2.5">
                     <p>{who(t.buyerName)}</p>

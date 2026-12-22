@@ -200,7 +200,8 @@ export async function salesSummary(staff: Staff, filters: SalesFilters) {
 export async function salesFilterOptions(staff: Staff, filters: SalesFilters) {
   const scope = isGlobalView(staff) && filters.org ? { organizationId: filters.org } : eventScope(staff);
   const [events, sessions, sellers] = await Promise.all([
-    prisma.event.findMany({ where: scope, orderBy: { createdAt: "desc" }, take: 300, select: { id: true, title: true } }),
+    // Los eventos de control no venden: no aparecen en el filtro.
+    prisma.event.findMany({ where: { AND: [scope, { mode: { not: "CONTROL" } }] }, orderBy: { createdAt: "desc" }, take: 300, select: { id: true, title: true } }),
     filters.evento
       ? prisma.eventSession.findMany({ where: { eventId: filters.evento, event: scope }, orderBy: { startsAt: "asc" }, select: { id: true, startsAt: true, venue: { select: { timezone: true } } } })
       : [],

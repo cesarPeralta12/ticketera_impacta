@@ -6,8 +6,9 @@
  */
 import { DEFAULT_CODE_RULE, LONG_NUMBER_MARK, looksLikeMangledNumber, normalizeExternalCode, type ExternalCodeRule } from "./external-codes";
 import { MAX_IMPORT_ROWS, importColumnOf, normalizeText, parseImportAmount, type ImportIssue, type ImportRow } from "./import-tickets";
+import { normalizeWristbandCode } from "./qr-wristbands";
 
-export const MAPPABLE_FIELDS = ["code", "name", "document", "email", "place", "amount", "session", "type"] as const;
+export const MAPPABLE_FIELDS = ["code", "name", "document", "email", "place", "amount", "session", "type", "wristband"] as const;
 export type MappableField = (typeof MAPPABLE_FIELDS)[number];
 
 export const FIELD_LABEL: Record<MappableField, string> = {
@@ -19,6 +20,7 @@ export const FIELD_LABEL: Record<MappableField, string> = {
   amount: "Monto cobrado",
   session: "Función",
   type: "Tipo de entrada",
+  wristband: "Código de la manilla (QR)",
 };
 
 /** Qué columna es cada dato, y lo que vale para todas las filas cuando el archivo no tiene esa columna. */
@@ -125,6 +127,27 @@ const CODE_TITLES = [
   "codigo de pase",
 ];
 
+/** Títulos con los que viene el código de la manilla (eventos con «Manillas con QR»). */
+const WRISTBAND_TITLES = [
+  "manilla",
+  "codigo de manilla",
+  "codigo de la manilla",
+  "codigo manilla",
+  "qr manilla",
+  "qr de manilla",
+  "qr de la manilla",
+  "manilla qr",
+  "nro de manilla",
+  "numero de manilla",
+  "pulsera",
+  "codigo de pulsera",
+  "codigo pulsera",
+  "qr pulsera",
+  "brazalete",
+  "codigo de brazalete",
+  "wristband",
+];
+
 /**
  * Qué columna parece cada dato: por el título (los nombres de la plantilla y parecidos) y, para el código, por la forma
  * de los valores (una columna sin repetidos y sin espacios, casi siempre llena). Es solo una sugerencia: se corrige a mano.
@@ -141,6 +164,7 @@ export function suggestMapping(columns: ColumnSummary[]): Partial<Record<Mappabl
   for (const column of columns) {
     const title = valueKey(column.title).replace(/[.:#°º*]/g, "").replace(/\s+/g, " ").trim();
     if (CODE_TITLES.includes(title)) assign("code", column.index);
+    if (WRISTBAND_TITLES.includes(title)) assign("wristband", column.index);
   }
   for (const column of columns) {
     const field = importColumnOf(column.title);
@@ -170,6 +194,7 @@ export function parseMappedTable(table: string[][], mapping: ImportMapping): { r
   const errors: ImportIssue[] = [];
   const documents = new Map<string, number>();
   const codes = new Map<string, number>();
+  const wristbands = new Map<string, number>();
   let total = 0;
   for (let index = mapping.headerRow + 1; index < table.length; index++) {
     const cells = table[index]!;
@@ -190,7 +215,7 @@ export function parseMappedTable(table: string[][], mapping: ImportMapping): { r
       const value = cell(field);
       if (!value) return mapping.fixed[field] ?? "";
       const matched = mapping.values[field]?.[valueKey(value)];
-      if (!matched) problems.push(`${field === "type" ? "el tipo" : "la función"} «${value}» no está emparejado con iPass`);
+      if (!matched) problems.push(field === "type" ? `el tipo «${value}» no está emparejado con iPass` : `la función «${value}» no está emparejada con iPass`);
       return matched ?? "";
     };
     const session = pick("session");
@@ -204,8 +229,10 @@ export function parseMappedTable(table: string[][], mapping: ImportMapping): { r
     const amount = parseImportAmount(cell("amount"));
     if (email && !EMAIL.test(email)) problems.push(`correo inválido (${email})`);
     if (amount === null) problems.push(`monto inválido (${cell("amount")}): usa solo números, ej. 150 o 150,50`);
+    // Los repetidos se cuentan dentro de cada función: la misma persona (o la misma credencial, con el mismo código)
+    // puede estar en dos funciones del evento; la base y la puerta ya separan los códigos por función.
     if (document) {
-      const key = normalizeText(document).replace(/[^a-z0-9]/g, "");
+      const key = `${session}\n${normalizeText(document).replace(/[^a-z0-9]/g, "")}`;
       const previous = documents.get(key);
       if (previous !== undefined) problems.push(`el carnet ${document} está repetido (fila ${previous})`);
       else documents.set(key, line);
@@ -221,12 +248,31 @@ export function parseMappedTable(table: string[][], mapping: ImportMapping): { r
         externalKey = normalizeExternalCode(code, rule);
         if (!externalKey) problems.push(`el código «${code.slice(0, 40)}» no se puede leer`);
         else {
-          const previous = codes.get(externalKey);
+          const previous = codes.get(`${session}\n${externalKey}`);
           if (previous !== undefined) problems.push(`el código ${code} está repetido (fila ${previous})`);
           else {
-            codes.set(externalKey, line);
+            codes.set(`${session}\n${externalKey}`, line);
             externalCode = code;
           }
+        }
+      }
+    }
+
+    let wristbandCode: string | null = null;
+    let wristbandKey: string | null = null;
+    const wristband = raw("wristband");
+    if (wristband) {
+      if (looksLikeMangledNumber(wristband)) {
+        problems.push(`la manilla ${cellText(wristband)} es un número de más de 15 dígitos y Excel ya lo redondeó: en el archivo original, formatea esa columna como texto`);
+      } else {
+        wristbandKey = normalizeWristbandCode(wristband);
+        const key = `${session}\n${wristbandKey}`;
+        const previous = wristbands.get(key);
+        if (!wristbandKey) problems.push(`el código de manilla «${wristband.slice(0, 40)}» no sirve: es muy corto o no se puede leer`);
+        else if (previous !== undefined) problems.push(`la manilla ${wristband} está repetida (fila ${previous})`);
+        else {
+          wristbands.set(key, line);
+          wristbandCode = wristband;
         }
       }
     }
@@ -246,7 +292,15 @@ export function parseMappedTable(table: string[][], mapping: ImportMapping): { r
       amount: amount ?? 0,
       externalCode,
       externalKey,
+      ...(wristbandCode ? { wristbandCode, wristbandKey } : {}),
     });
+  }
+  // La manilla de una persona no puede tener el mismo código que una entrada del archivo: la puerta las confundiría.
+  const confused = new Set(rows.filter((r) => r.wristbandKey && codes.has(`${r.session}\n${r.wristbandKey}`)));
+  for (const row of confused) errors.push({ line: row.line, message: `La manilla ${row.wristbandCode} tiene el mismo código que la entrada de la fila ${codes.get(`${row.session}\n${row.wristbandKey}`)}.` });
+  if (confused.size > 0) {
+    rows.splice(0, rows.length, ...rows.filter((r) => !confused.has(r)));
+    errors.sort((a, b) => a.line - b.line);
   }
   if (total > MAX_IMPORT_ROWS) {
     errors.unshift({ line: 1, message: `Máximo ${MAX_IMPORT_ROWS} filas por archivo (este tiene ${total}): divídelo en varios.` });

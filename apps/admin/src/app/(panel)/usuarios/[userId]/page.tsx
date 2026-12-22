@@ -98,15 +98,15 @@ export default async function OperatorPage({ params }: { params: Promise<{ userI
 
       {isOperator && (
         <section className="card p-6">
-          <h2 className="eyebrow mb-1">Tarjetas y manillas NFC</h2>
+          <h2 className="eyebrow mb-1">Tarjetas y manillas (NFC o QR)</h2>
           <p className="mb-4 text-sm text-[var(--ink-muted)]">
-            Con este permiso el portero puede, desde la app iPass Canje, vincular una tarjeta o manilla a una entrada. Solo en
-            sus funciones asignadas.
+            Con este permiso el portero puede, desde la app iPass Canje, vincular una tarjeta o manilla NFC a una entrada. Solo en
+            sus funciones asignadas. Las manillas con QR se vinculan desde el panel, en Boletería.
           </p>
           <ActionForm key={String(member.canRedeemNfc)} action={updateDoorRedeemAction} className="flex flex-wrap items-center gap-4">
             <input type="hidden" name="userId" value={userId} />
             <label className="flex items-center gap-1.5 text-sm">
-              <input type="checkbox" name="canRedeemNfc" defaultChecked={member.canRedeemNfc} className="accent-[var(--accent)]" /> Puede canjear entradas por una tarjeta NFC
+              <input type="checkbox" name="canRedeemNfc" defaultChecked={member.canRedeemNfc} className="accent-[var(--accent)]" /> Puede vincular tarjetas y manillas a las entradas
             </label>
             <button type="submit" className="btn">
               Guardar

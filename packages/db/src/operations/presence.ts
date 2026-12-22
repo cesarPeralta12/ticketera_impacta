@@ -53,6 +53,8 @@ export async function getTicketAccessHistory(ticketId: string) {
       offline: true,
       method: true,
       rawCode: true,
+      credential: true,
+      wristband: { select: { code: true } },
       accessPoint: { select: { name: true, direction: true } },
       zone: { select: { name: true } },
       operator: { select: { name: true } },

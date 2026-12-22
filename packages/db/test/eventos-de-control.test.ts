@@ -4,7 +4,7 @@
  * función (ni el dueño sin asignación) y al terminar cada función sale el reporte de accesos (una sola vez).
  */
 import { afterAll, describe, expect, it } from "vitest";
-import { DEFAULT_CODE_RULE, parseMappedTable, randomCode, type ImportMapping } from "@ticketera/core";
+import { DEFAULT_CODE_RULE, parseMappedTable, randomCode, valueKey, type ImportMapping } from "@ticketera/core";
 import { prisma } from "../src/client";
 import { scanTicket } from "../src/operations/access";
 import {
@@ -93,6 +93,58 @@ describe("eventos de control", () => {
     expect((await prisma.ticketType.findUniqueOrThrow({ where: { id: type.id } })).capacity).toBe(1);
   });
 
+  it("la misma credencial (código y carnet) se carga en dos funciones y en la puerta vale en cada una", async () => {
+    const { session, type, importer, operator, gates } = await controlEvent();
+    const day2 = await prisma.eventSession.create({
+      data: {
+        eventId: session.eventId,
+        venueId: session.venueId,
+        startsAt: new Date(session.startsAt.getTime() + 24 * 60 * 60_000),
+        ticketTypes: { create: { name: "Prensa", sectionId: type.sectionId, unitAmount: 0, currency: "CLP", capacity: 0 } },
+      },
+    });
+    const mapping: ImportMapping = {
+      headerRow: 0,
+      columns: { code: 0, name: 1, document: 2, session: 3 },
+      fixed: { type: "Prensa" },
+      values: { session: { [valueKey("Día 1")]: "1", [valueKey("Día 2")]: "2" } },
+      codeRule: DEFAULT_CODE_RULE,
+    };
+    const load = (rows: string[][]) =>
+      createImportDraft({
+        eventId: session.eventId,
+        staffId: importer.id,
+        fileName: "acreditados.xlsx",
+        parsed: parseMappedTable([["Código", "Nombre", "Carnet", "Función"], ...rows], mapping),
+        external: { sourceName: "Acreditación", codeRule: DEFAULT_CODE_RULE, readMethod: "QR", mapping },
+      });
+
+    const draft = await load([
+      ["PR-001", "Ana Pérez", "4455667", "Día 1"],
+      ["PR-001", "Ana Pérez", "4455667", "Día 2"],
+    ]);
+    expect(draft.errors).toEqual([]);
+    expect(draft.warnings).toEqual([]);
+    await confirmImport({ batchId: draft.id, staffId: importer.id });
+
+    const scan = (sessionId: string) => scanTicket({ sessionId, raw: "PR-001", method: "QR", accessPointId: gates[0]!.id, operatorId: operator.id });
+    expect((await scan(session.id)).result).toBe("ACCEPTED");
+    expect((await scan(session.id)).result).toBe("ALREADY_USED");
+    // El día 2 la misma credencial vuelve a entrar: es otro acceso, el de esa función.
+    expect((await scan(day2.id)).result).toBe("ACCEPTED");
+
+    // Otra carga para el día 2 con el mismo carnet avisa (ya tiene acceso en esa función); para el día 1 de otra
+    // persona, no avisa nada.
+    const again = await load([
+      ["PR-002", "Ana Pérez", "4455667", "Día 2"],
+      ["PR-003", "Luis Rojas", "7788990", "Día 1"],
+    ]);
+    expect(again.errors).toEqual([]);
+    expect((again.warnings as { line: number; message: string }[]).map((w) => [w.line, w.message.startsWith("El carnet 4455667 ya tiene un acceso en esta función")])).toEqual([
+      [2, true],
+    ]);
+  });
+
   it("en la app de puerta la ven solo las cuentas asignadas, aunque sean el dueño", async () => {
     const { session, owner, operator, gates } = await controlEvent();
     expect((await getDoorAssignments(owner)).map((a) => a.sessionId)).not.toContain(session.id);
@@ -139,7 +191,7 @@ describe("eventos de control", () => {
     expect(report.event.control).toBe(true);
     expect(report.totals).toMatchObject({ loaded: 2, entered: 1, missing: 1, rejected: 2, scans: 3 });
     expect(report.byType).toEqual([{ name: "Prensa", section: "Cancha", loaded: 2, entered: 1, missing: 1 }]);
-    expect(report.byGate).toEqual([{ name: gate.name, entries: 1, exits: 0, rejected: 2 }]);
+    expect(report.byGate).toEqual([{ name: gate.name, entries: 1, exits: 0, rejected: 2, passes: 0 }]);
     expect(report.byOperator).toMatchObject([{ name: "portero", entries: 1, rejected: 2 }]);
     expect(report.byHour.reduce((sum, h) => sum + h.entries, 0)).toBe(1);
     expect(report.people.map((p) => [p.code, p.name, p.status, p.gate])).toEqual([

@@ -21,7 +21,7 @@ export async function GlobalDashboard({ name }: { name: string }) {
       prisma.order.count({ where: paidToday }),
       prisma.order.aggregate({ _sum: { totalAmount: true }, where: { ...paidToday, currency: DEFAULT_CURRENCY } }),
       prisma.ticket.count({ where: { status: { in: ["VALID", "USED"] }, session: { event: { mode: { not: "CONTROL" } } } } }),
-      prisma.accessScan.count({ where: { result: "ACCEPTED", scannedAt: { gte: since } } }),
+      prisma.accessScan.count({ where: { result: "ACCEPTED", scannedAt: { gte: since }, OR: [{ movement: null }, { movement: { in: ["ENTRY", "REENTRY"] } }] } }),
       prisma.event.findMany({
         where: { status: "PENDING_REVIEW" },
         orderBy: { submittedAt: "asc" },

@@ -70,7 +70,8 @@ export default async function AccessReportPage({ params, searchParams }: Props) 
             Reporte de accesos
             <Help title="Reporte de accesos">
               Por cada función: cuántos accesos se cargaron, cuántos entraron y cuántos no, por tipo, por puerta, por hora y por
-              portero, y las lecturas rechazadas. El Excel trae el detalle persona por persona y lectura por lectura.
+              portero, y las lecturas rechazadas. Con «Manillas con QR», también qué manilla tiene cada entrada y sus pasos por las
+              zonas internas. El Excel trae el detalle persona por persona y lectura por lectura.
             </Help>
           </h1>
           <p className="text-sm text-[var(--ink-muted)]">
@@ -178,13 +179,47 @@ export default async function AccessReportPage({ params, searchParams }: Props) 
                   report.totals.peakHour && `hora pico ${report.totals.peakHour.label} (${report.totals.peakHour.entries})`,
                   report.totals.reentries > 0 && `${report.totals.reentries} reingreso(s)`,
                   report.totals.exits > 0 && `${report.totals.exits} salida(s)`,
+                  report.event.wristbands && `${report.totals.wristbands} con manilla vinculada`,
+                  report.totals.zonePasses > 0 && `${report.totals.zonePasses} paso(s) a zonas internas`,
                   report.totals.offline > 0 && `${report.totals.offline} lectura(s) sin conexión`,
                 ]
                   .filter(Boolean)
                   .join(" · ") || "Todavía no hay lecturas en la puerta."}
               </p>
 
+              {report.totals.withoutMainEntry > 0 && (
+                <p className="rounded-md bg-[var(--warn-soft)] px-4 py-3 text-sm text-[var(--warn)]">
+                  {report.totals.withoutMainEntry} persona(s) pasaron a una zona interna con su manilla sin que su entrada figure leída en la puerta
+                  principal. En la lista salen marcadas.
+                </p>
+              )}
+
               <div className="grid items-start gap-6 lg:grid-cols-2">
+                {report.byZone.length > 0 && (
+                  <section className="card p-5 lg:col-span-2">
+                    <h2 className="eyebrow mb-3">Zonas internas (con manilla)</h2>
+                    <table className="w-full text-sm">
+                      <thead className="text-left text-xs text-[var(--ink-dim)]">
+                        <tr>
+                          <th className="pb-2 font-normal">Zona</th>
+                          <th className="pb-2 text-right font-normal">Personas</th>
+                          <th className="pb-2 text-right font-normal">Pasos</th>
+                          <th className="pb-2 text-right font-normal">Rechazos</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[var(--border)]">
+                        {report.byZone.map((r) => (
+                          <tr key={r.name}>
+                            <td className="py-2">{r.name}</td>
+                            <td className="py-2 text-right font-mono">{r.people}</td>
+                            <td className="py-2 text-right font-mono">{r.passes}</td>
+                            <td className="py-2 text-right font-mono">{r.rejected}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </section>
+                )}
                 <section className="card p-5">
                   <h2 className="eyebrow mb-3">Por tipo de acceso</h2>
                   {report.byType.length === 0 ? (
@@ -254,7 +289,10 @@ export default async function AccessReportPage({ params, searchParams }: Props) 
                       <tbody className="divide-y divide-[var(--border)]">
                         {report.byGate.map((r) => (
                           <tr key={r.name}>
-                            <td className="py-2">{r.name}</td>
+                            <td className="py-2">
+                              {r.name}
+                              {r.passes > 0 && <span className="block text-xs text-[var(--ink-dim)]">{r.passes} paso(s) con manilla</span>}
+                            </td>
                             <td className="py-2 text-right font-mono">{r.entries}</td>
                             <td className="py-2 text-right font-mono">{r.exits}</td>
                             <td className="py-2 text-right font-mono">{r.rejected}</td>
@@ -284,7 +322,10 @@ export default async function AccessReportPage({ params, searchParams }: Props) 
                       <tbody className="divide-y divide-[var(--border)]">
                         {report.byOperator.map((r) => (
                           <tr key={r.name}>
-                            <td className="py-2">{r.name}</td>
+                            <td className="py-2">
+                              {r.name}
+                              {r.passes > 0 && <span className="block text-xs text-[var(--ink-dim)]">{r.passes} paso(s) con manilla</span>}
+                            </td>
                             <td className="py-2 text-right font-mono">{r.entries}</td>
                             <td className="py-2 text-right font-mono">{r.rejected}</td>
                           </tr>
@@ -344,6 +385,7 @@ export default async function AccessReportPage({ params, searchParams }: Props) 
                           <th className="px-4 py-2 font-normal">Estado</th>
                           <th className="px-4 py-2 font-normal">Ingreso</th>
                           <th className="px-4 py-2 font-normal">Puerta · portero</th>
+                          {report.event.wristbands && <th className="px-4 py-2 font-normal">Manilla · zonas internas</th>}
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[var(--border)]">
@@ -374,6 +416,17 @@ export default async function AccessReportPage({ params, searchParams }: Props) 
                               {p.entries > 1 && <span className="block text-[var(--ink-dim)]">{p.entries} ingresos</span>}
                             </td>
                             <td className="px-4 py-2 text-xs">{[p.gate, p.operator].filter(Boolean).join(" · ") || "—"}</td>
+                            {report.event.wristbands && (
+                              <td className="px-4 py-2 text-xs">
+                                {p.wristband ? <span className="font-mono">{p.wristband}</span> : <span className="text-[var(--ink-dim)]">Sin manilla</span>}
+                                {p.zonePasses > 0 && (
+                                  <span className="block text-[var(--ink-dim)]">
+                                    {p.lastZone} {p.lastZoneAt ? formatTime(p.lastZoneAt, tz) : ""} · {p.zonePasses} paso(s)
+                                  </span>
+                                )}
+                                {p.withoutMainEntry && <span className="block text-[var(--warn)]">Sin ingreso principal</span>}
+                              </td>
+                            )}
                           </tr>
                         ))}
                       </tbody>

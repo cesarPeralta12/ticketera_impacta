@@ -22,6 +22,7 @@ export function EventFields({
     transfersEnabled: boolean;
     small?: boolean;
     cashless?: boolean;
+    wristbandAccess?: boolean;
     minAge?: number | null;
     requiredDocument?: string | null;
     dressCode?: string | null;
@@ -120,6 +121,16 @@ export function EventFields({
         )}
           </>
         )}
+        <label className="flex items-start gap-2 text-sm sm:col-span-2">
+          <input type="checkbox" name="wristbandAccess" defaultChecked={defaults?.wristbandAccess ?? false} className="mt-1 h-4 w-4 accent-[var(--accent)]" />
+          <span>
+            Manillas con QR
+            <span className="block text-xs font-normal text-[var(--ink-dim)]">
+              A cada entrada se le vincula una manilla con QR impreso. La entrada abre solo la puerta principal y la manilla, solo las
+              zonas internas que incluye su tipo de entrada. Las zonas internas se marcan en Recintos. Actívalo antes de abrir puertas.
+            </span>
+          </span>
+        </label>
         {clients && (
           <label className="label">
             Cliente (iPass opera el evento)

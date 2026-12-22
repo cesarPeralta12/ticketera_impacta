@@ -114,6 +114,9 @@ function describe(ticket: {
   };
 }
 
+/** La manilla ya está en la muñeca de alguien: si la entrada cambiara de dueño, las zonas las abriría otra persona. */
+const HAS_WRISTBAND = "Esta entrada ya tiene una manilla vinculada: no se puede transferir.";
+
 /** Ofrece una entrada a otra persona registrada (por email o carnet). */
 export async function createTransfer(input: {
   ticketId: string;
@@ -136,7 +139,11 @@ export async function createTransfer(input: {
 
   const ticket = await prisma.ticket.findUnique({
     where: { id: input.ticketId },
-    include: { ...eventInclude, transfers: { where: { status: "PENDING", expiresAt: { gt: now } }, select: { id: true } } },
+    include: {
+      ...eventInclude,
+      transfers: { where: { status: "PENDING", expiresAt: { gt: now } }, select: { id: true } },
+      wristbands: { where: { activeKey: { not: null } }, select: { id: true } },
+    },
   });
   if (!ticket || ticket.customerId !== input.fromCustomerId) {
     throw new DomainError("NOT_FOUND", "No encontramos esa entrada en tu cuenta.");
@@ -151,6 +158,7 @@ export async function createTransfer(input: {
     now,
   });
   if (blocked) throw new DomainError("TRANSFER_NOT_ALLOWED", blocked);
+  if (ticket.wristbands.length > 0) throw new DomainError("TRANSFER_NOT_ALLOWED", HAS_WRISTBAND);
 
   const email = input.to.email?.trim().toLowerCase();
   const document = input.to.document ? normalizeDocument(input.to.document) : undefined;
@@ -207,6 +215,8 @@ export async function acceptTransfer(transferId: string, customerId: string, now
     if (fresh.expiresAt <= now) return failure("La oferta venció.", "EXPIRED");
     if (ticket.status !== "VALID") return failure("La entrada ya no está disponible (se usó o se anuló).", "CANCELLED");
     if (ticket.customerId !== fresh.fromCustomerId) return failure("La entrada ya cambió de dueño.", "CANCELLED");
+    // Mientras la oferta estaba pendiente, quien la ofreció recogió su manilla: ya no se transfiere.
+    if ((await tx.ticketWristband.count({ where: { ticketId: ticket.id, activeKey: { not: null } } })) > 0) return failure(HAS_WRISTBAND, "CANCELLED");
     if (now >= transferDeadline(ticket.session.startsAt)) return failure("Ya no se pueden transferir entradas de esta función.", "EXPIRED");
 
     const to = await tx.customer.findUniqueOrThrow({ where: { id: customerId } });

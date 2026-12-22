@@ -11,8 +11,8 @@ type DetectorClass = {
 
 const FORMATS = ["qr_code", "code_128", "code_39", "ean_13", "ean_8"];
 
-/** La cámara trasera leyendo el QR o código de barras de la entrada. Se apaga al leer o al cerrar. */
-export function CameraReader({ onRead, onClose }: { onRead: (raw: string) => void; onClose: () => void }) {
+/** La cámara trasera leyendo el QR o código de barras de la entrada (o de la manilla). Se apaga al leer o al cerrar. */
+export function CameraReader({ onRead, onClose, label = "Cámara leyendo la entrada" }: { onRead: (raw: string) => void; onClose: () => void; label?: string }) {
   const video = useRef<HTMLVideoElement>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -62,7 +62,7 @@ export function CameraReader({ onRead, onClose }: { onRead: (raw: string) => voi
           {error}
         </p>
       ) : (
-        <video ref={video} muted playsInline className="aspect-video w-full max-w-md rounded-lg bg-black object-cover" aria-label="Cámara leyendo la entrada" />
+        <video ref={video} muted playsInline className="aspect-video w-full max-w-md rounded-lg bg-black object-cover" aria-label={label} />
       )}
       <button type="button" className="btn" onClick={onClose}>
         Cerrar la cámara

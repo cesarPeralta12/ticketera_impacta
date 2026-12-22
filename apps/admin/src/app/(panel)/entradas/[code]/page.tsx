@@ -6,7 +6,8 @@ import { formatCode, formatDateTime, formatMoney, tableLabel } from "@ticketera/
 import { getTicketAccessHistory, prisma, soldTicketHistory } from "@ticketera/db";
 import { ActionForm } from "@/components/action-form";
 import { correctPresenceAction } from "@/lib/actions/presence";
-import { CHANNEL_LABEL, DIRECTION_LABEL, MOVEMENT_LABEL, SCAN_LABEL, TICKET_STATUS } from "@/lib/labels";
+import { unlinkWristbandAction } from "@/lib/actions/redeem";
+import { CHANNEL_LABEL, CREDENTIAL_LABEL, DIRECTION_LABEL, MOVEMENT_LABEL, SCAN_LABEL, TICKET_STATUS } from "@/lib/labels";
 import { ROLES, eventScope, isGlobalView, requireStaff } from "@/lib/session";
 
 export const metadata: Metadata = { title: "Entrada" };
@@ -21,6 +22,7 @@ function backTarget(volver: string | undefined, fallback: { href: string; label:
     [/^\/eventos\/[^/?]+\/funciones\/[^/?]+\/en-vivo(\?|$)/, "Ingreso en vivo"],
     [/^\/ordenes\/[^/?]+(\?|$)/, "Venta"],
     [/^\/buscar(\?|$)/, "Búsqueda"],
+    [/^\/eventos\/[^/?]+\/accesos(\?|$)/, "Reporte de accesos"],
   ];
   const match = known.find(([re]) => re.test(volver));
   return match ? { href: volver, label: match[1] } : fallback;
@@ -37,6 +39,10 @@ export default async function TicketPage({ params, searchParams }: Props) {
     include: {
       ticketType: { select: { name: true, maxEntries: true, zones: { select: { name: true } } } },
       zone: { select: { name: true, color: true } },
+      wristbands: {
+        orderBy: { linkedAt: "desc" },
+        select: { id: true, code: true, activeKey: true, source: true, linkedAt: true, revokedAt: true, revokeReason: true, linkedBy: { select: { name: true } }, revokedBy: { select: { name: true } } },
+      },
       seat: { select: { label: true } },
       credit: { select: { tableNumber: true, seat: { select: { label: true } } } },
       order: { select: { code: true, channel: true, buyerName: true, buyerDocument: true, importBatch: { select: { sourceName: true } } } },
@@ -45,7 +51,7 @@ export default async function TicketPage({ params, searchParams }: Props) {
           id: true,
           eventId: true,
           startsAt: true,
-          event: { select: { title: true } },
+          event: { select: { title: true, wristbandAccess: true } },
           venue: { select: { name: true, timezone: true, zones: { orderBy: [{ level: "asc" }, { name: "asc" }], select: { id: true, name: true } } } },
         },
       },
@@ -61,6 +67,9 @@ export default async function TicketPage({ params, searchParams }: Props) {
   const place = tableLabel(ticket.ticketType.name, ticket.credit?.tableNumber, ticket.credit?.seat?.label) ?? ticket.seat?.label;
   const max = ticket.ticketType.maxEntries;
   const editable = !staff.readOnly && ticket.status !== "CANCELLED";
+  // Manilla con QR: la vigente y las que tuvo antes.
+  const separate = ticket.session.event.wristbandAccess;
+  const wristband = ticket.wristbands.find((w) => w.activeKey !== null);
   const back = backTarget(volver, { href: `/eventos/${ticket.session.eventId}/funciones/${ticket.session.id}/en-vivo`, label: "Ingreso en vivo" });
 
   return (
@@ -146,6 +155,62 @@ export default async function TicketPage({ params, searchParams }: Props) {
         </section>
       )}
 
+      {(separate || ticket.wristbands.length > 0) && (
+        <section className="card space-y-3 p-6">
+          <h2 className="eyebrow">Manilla con QR</h2>
+          {wristband ? (
+            <p className="text-sm">
+              <span className="font-mono text-base font-medium">{wristband.code}</span>
+              <span className="text-[var(--ink-muted)]">
+                {" "}
+                · vinculada el {formatDateTime(wristband.linkedAt, tz)}
+                {wristband.source === "IMPORT" ? " al importar" : ""}
+                {wristband.linkedBy && ` por ${wristband.linkedBy.name}`}
+              </span>
+              <span className="mt-1 block text-[var(--ink-muted)]">La entrada abre la puerta principal y esta manilla, las zonas internas.</span>
+            </p>
+          ) : (
+            <p className="text-sm text-[var(--ink-muted)]">
+              Todavía no tiene una manilla vinculada: solo pasa por la puerta principal.
+              {ticket.status !== "CANCELLED" && !staff.readOnly && (
+                <>
+                  {" "}
+                  {/* Carga completa: la pantalla de canje es la única con permiso de cámara. */}
+                  <a href={`/boleteria/canje/${ticket.session.id}`} className="text-[var(--accent)] hover:underline">
+                    Vincular manillas →
+                  </a>
+                </>
+              )}
+            </p>
+          )}
+          {ticket.wristbands.some((w) => w.activeKey === null) && (
+            <ul className="space-y-1 border-l border-[var(--border)] pl-4 text-xs text-[var(--ink-muted)]">
+              {ticket.wristbands
+                .filter((w) => w.activeKey === null)
+                .map((w) => (
+                  <li key={w.id}>
+                    <span className="font-mono">{w.code}</span> · dada de baja{w.revokedAt ? ` el ${formatDateTime(w.revokedAt, tz)}` : ""}
+                    {w.revokedBy && ` por ${w.revokedBy.name}`}
+                    {w.revokeReason && ` · ${w.revokeReason}`}
+                  </li>
+                ))}
+            </ul>
+          )}
+          {wristband && !staff.readOnly && (
+            <ActionForm action={unlinkWristbandAction} confirm="¿Dar de baja esta manilla? Deja de abrir las zonas internas." className="flex flex-wrap items-end gap-3 border-t border-[var(--border)] pt-3">
+              <input type="hidden" name="ticketId" value={ticket.id} />
+              <label className="label min-w-[16rem] flex-1">
+                Motivo de la baja
+                <input name="reason" required minLength={3} maxLength={200} placeholder="ej. se perdió, se vinculó por error" className="field" />
+              </label>
+              <button type="submit" className="btn">
+                Dar de baja la manilla
+              </button>
+            </ActionForm>
+          )}
+        </section>
+      )}
+
       <section className="card p-6">
         <h2 className="eyebrow mb-3">Historial en puerta</h2>
         {history.length === 0 ? (
@@ -157,6 +222,7 @@ export default async function TicketPage({ params, searchParams }: Props) {
                 <tr>
                   <th className="py-1 font-normal">Hora</th>
                   <th className="py-1 font-normal">Qué pasó</th>
+                  {separate && <th className="py-1 font-normal">Con qué</th>}
                   <th className="py-1 font-normal">Puerta</th>
                   <th className="py-1 font-normal">Zona</th>
                   <th className="py-1 font-normal">Quién</th>
@@ -175,6 +241,12 @@ export default async function TicketPage({ params, searchParams }: Props) {
                       {h.offline && <span className="badge ml-2 bg-[var(--warn-soft)] text-[var(--warn)]">sin conexión</span>}
                       {h.movement === "MANUAL" && <span className="block text-xs text-[var(--ink-dim)]">{h.rawCode}</span>}
                     </td>
+                    {separate && (
+                      <td className="py-1.5">
+                        {h.credential ? CREDENTIAL_LABEL[h.credential] : "—"}
+                        {h.wristband && <span className="block font-mono text-xs text-[var(--ink-dim)]">{h.wristband.code}</span>}
+                      </td>
+                    )}
                     <td className="py-1.5">
                       {h.accessPoint ? gateWithDirection(h.accessPoint.name, DIRECTION_LABEL[h.accessPoint.direction].toLowerCase()) : "—"}
                     </td>

@@ -1,6 +1,8 @@
 import {
+  credentialOpensGate,
   deriveTicketKey,
   externalKeyCandidates,
+  gateAccess,
   isExitScan,
   parseCodeRule,
   parseDynamicPayload,
@@ -16,6 +18,7 @@ import { prisma } from "../client";
 import { Prisma, type AccessMethod, type PresenceMovement, type ScanResult } from "../generated/prisma/client";
 import { expireTimedTickets } from "./nightlife";
 import { isUniqueViolation, requireEnv } from "./shared";
+import { findWristband, gatesForCredential, passInternalZone } from "./wristband-reading";
 
 /** Métodos de lectura que reporta la app; MANUAL (código escrito) siempre se admite. */
 export type ScanMethod = AccessMethod | "MANUAL";
@@ -63,6 +66,8 @@ const OFFLINE_STEP_WINDOW = 2;
  *   registrada como ALREADY_USED: es un doble ingreso ocurrido offline, visible en reportes.
  * - Un rechazo decidido sin conexión (offlineResult) solo se registra: la persona no entró,
  *   así que la entrada no se marca como usada aunque al sincronizar resulte válida.
+ * - En un evento con «Manillas con QR», la entrada solo se lee en la puerta principal y la manilla vinculada, solo en las
+ *   zonas internas (ver wristband-reading.ts): leer una en el lugar de la otra es «puerta equivocada».
  * - clientScanId hace idempotente el reenvío: si la app sube dos veces la misma lectura
  *   (se cortó la red a mitad de la sincronización), cuenta una sola vez.
  */
@@ -138,14 +143,18 @@ export async function scanTicket(input: {
   let zoneAfter: { id: string; name: string } | null = null;
   let proofNote: ScanOutcome["proofNote"];
   // Si no es una entrada de iPass, puede ser el código de un tercero importado (su QR, su código de barras o tipeado).
-  const ticket =
+  const own =
     (ipassCode ? await prisma.ticket.findUnique({ where: { code: ipassCode }, include: scanInclude }) : null) ??
     (dynamic ? null : await findExternalTicket(input.sessionId, raw));
+  // Y si tampoco, la manilla vinculada a una entrada (solo en los eventos con «Manillas con QR»).
+  const wristband = own || dynamic ? null : await findWristband(input.sessionId, raw, input.method);
+  const ticket = own ?? (wristband ? await prisma.ticket.findUnique({ where: { id: wristband.ticketId }, include: scanInclude }) : null);
   const code = ticket?.code ?? ipassCode;
 
   // Tipo de QR: una entrada dinámica solo se acepta con una prueba vigente (QR o código + OTP); su código estático no sirve.
   let qrFailure: ScanResult | null = null;
-  if (ticket && !input.offlineResult) {
+  if (own && !input.offlineResult) {
+    const ticket = own;
     const isDynamicType = ticket.ticketType.qrMode === "DYNAMIC";
     const at = (input.offline ? scannedAt : new Date()).getTime();
     const window = input.offline ? OFFLINE_STEP_WINDOW : undefined;
@@ -176,8 +185,10 @@ export async function scanTicket(input: {
   else if (code) {
     if (!ticket) result = "NOT_FOUND";
     else if (ticket.sessionId !== input.sessionId) result = "WRONG_SESSION";
+    // Manilla cambiada por otra o dada de baja: ya no abre nada.
+    else if (wristband?.revoked) result = "CANCELLED";
     else if (qrFailure) result = qrFailure;
-    else if (input.method && input.method !== "MANUAL" && !ticket.ticketType.accessMethods.includes(input.method)) {
+    else if (!wristband && input.method && input.method !== "MANUAL" && !ticket.ticketType.accessMethods.includes(input.method)) {
       result = "METHOD_NOT_ALLOWED";
     } else if (
       // Entrada impresa sin vender (lote "activada al vender"): una fotocopia o una robada no pasa.
@@ -190,11 +201,19 @@ export async function scanTicket(input: {
       const gate = input.accessPointId
         ? await prisma.accessPoint.findUnique({
             where: { id: input.accessPointId },
-            include: { sections: { select: { id: true } }, zone: { select: { id: true, name: true, capacity: true, blockWhenFull: true } } },
+            include: { sections: { select: { id: true } }, zone: { select: { id: true, name: true, capacity: true, blockWhenFull: true, internal: true } } },
           })
         : null;
       const type = ticket.ticketType;
       const zoneIds = type.zones.map((z) => z.id);
+      const separate = ticket.session.event.wristbandAccess;
+      const credential = wristband ? "WRISTBAND" : "TICKET";
+      // Con manillas, para la puerta principal estar en una zona interna es estar adentro: la entrada, ya usada, no vuelve a
+      // pasar por ahí como si fuera un cambio de zona (sería la puerta abierta para una copia de su QR).
+      const internalZones = new Set(
+        separate ? (await prisma.accessZone.findMany({ where: { venueId: ticket.session.venueId, internal: true }, select: { id: true } })).map((z) => z.id) : [],
+      );
+      const seenZone = (zoneId: string | null) => (zoneId && internalZones.has(zoneId) ? (gate?.zoneId ?? null) : zoneId);
       // Salida (ni zonas ni horario): puerta de salida, de ida y vuelta con la entrada adentro o, si el recinto no tiene
       // puerta de salida, la misma entrada con reingreso y la persona adentro (sale al baño y vuelve por la misma puerta).
       const reentry = type.maxEntries !== 1;
@@ -207,11 +226,20 @@ export async function scanTicket(input: {
         inside: ticket.inside,
         reentry,
         venueHasExitGate,
-        leadsToOtherZone: Boolean(gate?.zoneId && gate.zoneId !== ticket.zoneId && (zoneIds.length === 0 || zoneIds.includes(gate.zoneId))),
+        leadsToOtherZone: Boolean(gate?.zoneId && gate.zoneId !== seenZone(ticket.zoneId) && (zoneIds.length === 0 || zoneIds.includes(gate.zoneId))),
       });
       const deadline = entryDeadlineOf(ticket);
       const canReenter = ticket.status === "USED" && !ticket.inside && (type.maxEntries === 0 || ticket.entries < type.maxEntries);
-      if (exiting) {
+      if (!credentialOpensGate({ separate, credential, gate: gateAccess(gate) })) {
+        result = "WRONG_GATE";
+        allowedGates = await gatesForCredential(ticket.session.venueId, credential, type);
+      } else if (wristband && gate) {
+        const pass = await passInternalZone({ ticket, gate, scannedAt, offline: Boolean(input.offline) });
+        result = pass.result;
+        movement = pass.movement;
+        zoneAfter = pass.zoneAfter ?? null;
+        allowedGates = pass.allowedGates ?? [];
+      } else if (exiting) {
         const { count } = await prisma.ticket.updateMany({
           where: { id: ticket.id, status: "USED", inside: true },
           data: { inside: false, zoneId: null, lastMovementAt: scannedAt },
@@ -278,7 +306,7 @@ export async function scanTicket(input: {
           });
           const reenter = current.status === "USED" && !current.inside && (type.maxEntries === 0 || current.entries < type.maxEntries);
           if (current.status === "CANCELLED") result = "CANCELLED";
-          else if (current.status === "USED" && current.inside && zone && current.zoneId !== zone.id) {
+          else if (current.status === "USED" && current.inside && zone && seenZone(current.zoneId) !== zone.id) {
             // Ya adentro y pasa a otra zona (del general al VIP): cambio de zona, no cuenta como ingreso.
             const moved = await prisma.ticket.updateMany({
               where: { id: ticket.id, status: "USED", inside: true, zoneId: current.zoneId },
@@ -331,6 +359,8 @@ export async function scanTicket(input: {
         method: input.method,
         movement,
         zoneId: zoneAfter?.id,
+        credential: ticket ? (wristband ? "WRISTBAND" : "TICKET") : null,
+        wristbandId: wristband?.wristbandId,
       },
     });
   } catch (error) {

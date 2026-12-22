@@ -40,7 +40,7 @@ export default async function WristbandBatchesPage({ params }: Props) {
       {!allowed ? (
         <p className="card p-5 text-sm text-[var(--ink-muted)]">
           Tu cuenta no puede cargar manillas en esta función. Un administrador puede habilitarlo en Usuarios → tu cuenta → «Tarjetas y manillas
-          NFC».
+          (NFC o QR)».
         </p>
       ) : (
         <>

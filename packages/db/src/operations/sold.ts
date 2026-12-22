@@ -2,7 +2,7 @@
  * Entradas vendidas de un evento y la historia de cada una: quién la compró, a quién pertenece ahora, cada transferencia,
  * en qué etapa se vendió (preventa, fase, venta) y a qué precio. Es para el panel; nada de aquí cambia datos.
  */
-import { saleStage, type DiscountWindow } from "@ticketera/core";
+import { normalizeWristbandCode, saleStage, type DiscountWindow } from "@ticketera/core";
 import { prisma } from "../client";
 import type { OrderChannel, Prisma, TicketStatus } from "../generated/prisma/client";
 
@@ -22,7 +22,7 @@ export function soldStage(input: {
 export type SoldFilter = {
   eventId: string;
   sessionId?: string;
-  /** Busca por código, código del proveedor, titular, comprador o carnet. */
+  /** Busca por código, código del proveedor, manilla, titular, comprador o carnet. */
   q?: string;
   status?: TicketStatus;
   /** Solo las que cambiaron de manos. */
@@ -39,6 +39,7 @@ const ticketInclude = {
   },
   session: { select: { id: true, startsAt: true, venue: { select: { timezone: true } } } },
   customer: { select: { name: true } },
+  wristbands: { where: { activeKey: { not: null } }, select: { code: true } },
 } satisfies Prisma.TicketInclude;
 
 function shape(t: Prisma.TicketGetPayload<{ include: typeof ticketInclude }>) {
@@ -47,6 +48,8 @@ function shape(t: Prisma.TicketGetPayload<{ include: typeof ticketInclude }>) {
     id: t.id,
     code: t.code,
     externalCode: t.externalCode,
+    /** Manilla con QR vinculada (eventos con «Manillas con QR»). */
+    wristband: t.wristbands[0]?.code ?? null,
     status: t.status,
     sessionId: t.sessionId,
     startsAt: t.session.startsAt,
@@ -75,6 +78,8 @@ export async function listSoldTickets(filter: SoldFilter) {
   const pageSize = filter.pageSize ?? 50;
   const q = filter.q?.trim();
   const code = q?.replace(/-/g, "").toUpperCase();
+  // La manilla se encuentra como esté escrita: «MN-0001», «mn 0001» o el enlace de su QR.
+  const wristband = q ? normalizeWristbandCode(q) : null;
   const where: Prisma.TicketWhereInput = {
     session: { eventId: filter.eventId },
     ...(filter.sessionId ? { sessionId: filter.sessionId } : {}),
@@ -85,6 +90,7 @@ export async function listSoldTickets(filter: SoldFilter) {
           OR: [
             { code: { contains: code, mode: "insensitive" } },
             { externalCode: { contains: q, mode: "insensitive" } },
+            ...(wristband ? [{ wristbands: { some: { key: { contains: wristband } } } }] : []),
             { holderName: { contains: q, mode: "insensitive" } },
             { customer: { name: { contains: q, mode: "insensitive" } } },
             { order: { buyerName: { contains: q, mode: "insensitive" } } },

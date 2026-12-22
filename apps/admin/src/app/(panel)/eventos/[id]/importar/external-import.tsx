@@ -29,10 +29,23 @@ export type SavedFormat = { id: string; name: string; sourceName: string | null;
 /** Los datos que se emparejan con columnas del archivo, en el orden de la ventana. */
 const PERSON_FIELDS: MappableField[] = ["name", "document", "email", "place", "amount"];
 
-/** Valor del archivo → el de iPass que tiene el mismo nombre (sin mayúsculas ni tildes), para empezar emparejado. */
-function autoMatch(column: ColumnSummary | undefined, options: string[]) {
+/** Una función de la plantilla sin la hora: «1. jue, 17 dic 2026, 17:28 · Coliseo» y la misma a las 14:37 son la misma. */
+const withoutTime = (text: string) => valueKey(text.replace(/\b\d{1,2}:\d{2}\b/g, ""));
+
+/**
+ * Valor del archivo → el de iPass que tiene el mismo nombre (sin mayúsculas ni tildes), para empezar emparejado. Las
+ * funciones también se emparejan si solo les cambió la hora después de bajar la plantilla (mismo número, día y lugar).
+ */
+function autoMatch(column: ColumnSummary | undefined, options: string[], ignoreTime = false) {
   const byKey = new Map(options.map((o) => [valueKey(o), o]));
-  return Object.fromEntries((column?.distinct ?? []).flatMap((d) => (byKey.has(valueKey(d.value)) ? [[valueKey(d.value), byKey.get(valueKey(d.value))!]] : [])));
+  const loose = new Map<string, string | null>();
+  if (ignoreTime) for (const o of options) loose.set(withoutTime(o), loose.has(withoutTime(o)) ? null : o);
+  return Object.fromEntries(
+    (column?.distinct ?? []).flatMap((d) => {
+      const match = byKey.get(valueKey(d.value)) ?? (ignoreTime ? loose.get(withoutTime(d.value)) : undefined);
+      return match ? [[valueKey(d.value), match]] : [];
+    }),
+  );
 }
 
 /**
@@ -47,6 +60,7 @@ export function ExternalImport({
   formats,
   sections,
   control = false,
+  wristbands = false,
 }: {
   eventId: string;
   sessions: string[];
@@ -55,8 +69,10 @@ export function ExternalImport({
   sections: string[];
   /** Evento de control: el código es obligatorio, no hay monto y se habla de «accesos». */
   control?: boolean;
+  /** Evento con «Manillas con QR»: el archivo puede traer también la manilla de cada persona. */
+  wristbands?: boolean;
 }) {
-  const personFields = control ? PERSON_FIELDS.filter((f) => f !== "amount") : PERSON_FIELDS;
+  const personFields = [...PERSON_FIELDS.filter((f) => !(control && f === "amount")), ...(wristbands ? (["wristband"] as const) : [])];
   const fieldLabel = (field: MappableField) => (control && field === "code" ? "Código de acceso" : control && field === "type" ? "Tipo de acceso" : FIELD_LABEL[field]);
   const typeWord = control ? "tipo de acceso" : "tipo de entrada";
   const formRef = useRef<HTMLFormElement>(null);
@@ -108,7 +124,7 @@ export function ExternalImport({
       setColumns(result.suggested);
       const typeColumn = result.columns.find((c) => c.index === result.suggested.type);
       const sessionColumn = result.columns.find((c) => c.index === result.suggested.session);
-      setValues({ type: autoMatch(typeColumn, typeNames), session: autoMatch(sessionColumn, sessions) });
+      setValues({ type: autoMatch(typeColumn, typeNames), session: autoMatch(sessionColumn, sessions, true) });
       setFixed((f) => ({ type: f.type ?? (types.length === 1 ? types[0]!.name : undefined), session: f.session ?? (sessions.length === 1 ? sessions[0] : undefined) }));
       if (!dialogRef.current?.open) dialogRef.current?.showModal();
     });
@@ -122,6 +138,7 @@ export function ExternalImport({
     const missing: string[] = [];
     for (const [field, title] of Object.entries(format.titles) as [MappableField, string][]) {
       const match = analysis.columns.find((c) => valueKey(c.title) === valueKey(title));
+      if (field === "wristband" && !wristbands) continue;
       if (match) found[field] = match.index;
       else missing.push(`${FIELD_LABEL[field]} («${title}»)`);
     }
@@ -190,7 +207,7 @@ export function ExternalImport({
     setColumns((c) => ({ ...c, [field]: index }));
     if (field === "type" || field === "session") {
       const options = field === "type" ? typeNames : sessions;
-      setValues((v) => ({ ...v, [field]: autoMatch(analysis?.columns.find((c) => c.index === index), options) }));
+      setValues((v) => ({ ...v, [field]: autoMatch(analysis?.columns.find((c) => c.index === index), options, field === "session") }));
     }
   }
 
@@ -358,6 +375,7 @@ export function ExternalImport({
                   {control
                     ? "Sin nombre se muestra «Sin nombre» en la puerta. Cada fila necesita su código de acceso: una fila sin código queda con error. No se cobra nada."
                     : "Sin nombre se muestra «Sin nombre» en la puerta. Una fila sin código recibe uno propio de iPass. El monto vacío es cortesía."}
+                  {wristbands && " Si el archivo trae el código de la manilla, queda vinculada al confirmar; las filas sin manilla se vinculan después, desde el evento o en Boletería."}
                 </p>
               </section>
 

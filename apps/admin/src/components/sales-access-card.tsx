@@ -68,9 +68,9 @@ export async function SalesAccessCard({
           </div>
         </fieldset>
         <fieldset className="label">
-          <legend className="mb-1.5">Tarjetas y manillas NFC</legend>
+          <legend className="mb-1.5">Tarjetas y manillas (NFC o QR)</legend>
           <label className="flex items-center gap-1.5 text-sm text-[var(--ink)]">
-            <input type="checkbox" name="canRedeemNfc" defaultChecked={membership.canRedeemNfc} className="accent-[var(--accent)]" /> Puede canjear entradas por una tarjeta NFC
+            <input type="checkbox" name="canRedeemNfc" defaultChecked={membership.canRedeemNfc} className="accent-[var(--accent)]" /> Puede vincular tarjetas y manillas a las entradas
           </label>
         </fieldset>
         <button type="submit" className="btn">

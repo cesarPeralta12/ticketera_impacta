@@ -11,6 +11,12 @@ const RESULT_LABEL: Record<string, string> = SCAN_LABEL;
 
 const METHOD_LABEL: Record<string, string> = { QR: "QR", BARCODE: "Código de barras", NFC: "NFC", MANUAL: "Código escrito" };
 
+/** "QR" o, si lo que se leyó fue la manilla vinculada, "QR de la manilla". */
+function methodText(scan: Pick<LiveScan, "method" | "wristband">) {
+  const method = scan.method ? (METHOD_LABEL[scan.method] ?? scan.method) : "—";
+  return scan.wristband ? `${method} de la manilla` : method;
+}
+
 const FREE = "#e6e4dc";
 const SOLD = "#8aa0b8";
 const ENTERED = "#16a34a";
@@ -201,7 +207,7 @@ export function LiveAccessBoard({ data }: { data: NonNullable<LiveAccess> }) {
                     </td>
                     <td className="px-3 py-2">{r.gate ?? "—"}</td>
                     <td className="px-3 py-2">{r.operator ?? "—"}</td>
-                    <td className="px-3 py-2">{r.method ? (METHOD_LABEL[r.method] ?? r.method) : "—"}</td>
+                    <td className="px-3 py-2">{methodText(r)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -326,7 +332,7 @@ function ScanLine({ scan, tz }: { scan: LiveScan; tz: string }) {
         <span className="font-mono text-xs">{time(scan.at, tz)}</span>
       </div>
       <p className="mt-1 text-xs text-[var(--ink-muted)]">
-        {scan.gate ?? "Sin puerta"} · {scan.operator ?? "—"} · {scan.method ? (METHOD_LABEL[scan.method] ?? scan.method) : "—"}
+        {scan.gate ?? "Sin puerta"} · {scan.operator ?? "—"} · {methodText(scan)}
       </p>
     </li>
   );

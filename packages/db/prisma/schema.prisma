@@ -101,6 +101,8 @@ model StaffUser {
   scans             AccessScan[]
   issuedOrders      Order[]                 @relation("IssuedOrders")
   doorAssignments   DoorAssignment[]
+  wristbandsLinked  TicketWristband[]       @relation("WristbandLinkedBy")
+  wristbandsRevoked TicketWristband[]       @relation("WristbandRevokedBy")
   deviceTokens      DeviceToken[]
   emailTokens       EmailToken[]
   consumptions      ConsumptionRedemption[]
@@ -516,6 +518,8 @@ model Event {
   contactEmail        String?
   /// Evento de control: correos que reciben el reporte de accesos al terminar cada función.
   accessReportEmails  String[]             @default([])
+  /// «Manillas con QR»: la entrada abre solo la puerta principal y la manilla vinculada, solo las zonas internas.
+  wristbandAccess     Boolean              @default(false)
   promoCodes          PromoCode[]
   promoters           PromoterAssignment[]
   promoAssets         EventPromoAsset[]
@@ -570,6 +574,7 @@ model EventSession {
   scans            AccessScan[]
   credits          ConsumptionCredit[]
   doorAssignments  DoorAssignment[]
+  qrWristbands     TicketWristband[]
   salesAssignments SalesAssignment[]
   queue            QueueEntry[]
   seatHolds        SeatHold[]
@@ -882,6 +887,8 @@ model Ticket {
   nfcLinkedAt   DateTime?
   /// Quién la vinculó (usuario del panel).
   nfcLinkedById String?
+  /// Manillas con QR vinculadas a esta entrada: la vigente y las que se dieron de baja.
+  wristbands    TicketWristband[]
 
   @@unique([sessionId, serial])
   @@unique([sessionId, externalKey])
@@ -891,6 +898,44 @@ model Ticket {
   @@index([sessionId, status])
   @@index([orderId])
   @@index([creditId])
+}
+
+/// Manilla con QR impreso vinculada a una entrada. La entrada abre la puerta principal y la manilla, las zonas internas.
+/// Una entrada tiene una sola manilla vigente; al cambiarla o darla de baja, la fila queda como historial (para los
+/// reportes) y su código se libera.
+model TicketWristband {
+  id           String    @id @default(cuid())
+  sessionId    String
+  ticketId     String
+  /// El contenido del QR tal como se leyó.
+  code         String
+  /// La clave con la que se compara una lectura (packages/core/src/qr-wristbands.ts).
+  key          String
+  /// La misma clave mientras está vigente y vacía al darla de baja: así una manilla es de una sola entrada por función.
+  activeKey    String?
+  /// Dónde se vinculó: DESK (mostrador) o IMPORT (columna del Excel).
+  source       String    @default("DESK")
+  linkedAt     DateTime  @default(now())
+  linkedById   String?
+  revokedAt    DateTime?
+  revokedById  String?
+  revokeReason String?
+
+  session   EventSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  ticket    Ticket       @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  linkedBy  StaffUser?   @relation("WristbandLinkedBy", fields: [linkedById], references: [id], onDelete: SetNull)
+  revokedBy StaffUser?   @relation("WristbandRevokedBy", fields: [revokedById], references: [id], onDelete: SetNull)
+  scans     AccessScan[]
+
+  @@unique([sessionId, activeKey])
+  @@index([sessionId, key])
+  @@index([ticketId])
+}
+
+/// Con qué se leyó en la puerta: la entrada o la manilla vinculada.
+enum AccessCredential {
+  TICKET
+  WRISTBAND
 }
 
 /// Puerta o punto de control: "Puerta 1", "Acceso VIP".
@@ -934,6 +979,9 @@ model AccessZone {
   capacity      Int?
   /// Con el aforo lleno, la puerta no deja entrar a la zona (ZONE_FULL). Apagado: el aforo solo informa.
   blockWhenFull Boolean @default(false)
+  /// Zona interna (VIP, camerinos): en los eventos con «Manillas con QR» sus puertas leen la manilla y no la entrada.
+  /// En los demás eventos no cambia nada.
+  internal      Boolean @default(false)
   color         String  @default("#2E9E6A")
 
   venue       Venue         @relation(fields: [venueId], references: [id], onDelete: Cascade)
@@ -1016,15 +1064,21 @@ model AccessScan {
   movement      PresenceMovement?
   /// Zona en la que quedó la entrada después del movimiento.
   zoneId        String?
+  /// Con qué se leyó: la entrada o su manilla. Vacío en las lecturas viejas y en las que no se reconocieron.
+  credential    AccessCredential?
+  /// La manilla con QR que se leyó (vacío si fue la entrada o un chip NFC).
+  wristbandId   String?
 
-  session     EventSession @relation(fields: [sessionId], references: [id])
-  ticket      Ticket?      @relation(fields: [ticketId], references: [id])
-  accessPoint AccessPoint? @relation(fields: [accessPointId], references: [id])
-  operator    StaffUser?   @relation(fields: [operatorId], references: [id])
-  zone        AccessZone?  @relation(fields: [zoneId], references: [id], onDelete: SetNull)
+  wristband   TicketWristband? @relation(fields: [wristbandId], references: [id], onDelete: SetNull)
+  session     EventSession     @relation(fields: [sessionId], references: [id])
+  ticket      Ticket?          @relation(fields: [ticketId], references: [id])
+  accessPoint AccessPoint?     @relation(fields: [accessPointId], references: [id])
+  operator    StaffUser?       @relation(fields: [operatorId], references: [id])
+  zone        AccessZone?      @relation(fields: [zoneId], references: [id], onDelete: SetNull)
 
   @@index([sessionId, scannedAt])
   @@index([ticketId])
+  @@index([wristbandId])
 }
 
 // ──────────────────────────── Cola virtual ──────────────────────────────

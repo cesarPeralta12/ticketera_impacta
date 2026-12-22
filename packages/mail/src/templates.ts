@@ -313,6 +313,8 @@ export type AccessReportSummary = {
   peak: string | null;
   byType: { name: string; loaded: number; entered: number; missing: number }[];
   byGate: { name: string; entries: number; exits: number; rejected: number }[];
+  /** Solo con «Manillas con QR»: cuántas se vincularon y los pasos por cada zona interna. */
+  wristbands?: { linked: number; passes: number; withoutMainEntry: number; byZone: { name: string; people: number; passes: number; rejected: number }[] } | null;
   byHour: { label: string; entries: number }[];
   byOperator: { name: string; entries: number; rejected: number }[];
   rejected: { label: string; count: number }[];
@@ -355,6 +357,7 @@ export function accessReportMessage(input: AccessReportSummary & { to: string; a
   };
   add("Por tipo de acceso", ["Tipo", "Cargados", "Ingresaron", "Faltan", "%"], input.byType.map((r) => [r.name, r.loaded, r.entered, r.missing, pct(r.entered, r.loaded)]));
   add("Por puerta", ["Puerta", "Ingresos", "Salidas", "Rechazos"], input.byGate.map((r) => [r.name, r.entries, r.exits, r.rejected]));
+  add("Zonas internas (con manilla)", ["Zona", "Personas", "Pasos", "Rechazos"], (input.wristbands?.byZone ?? []).map((r) => [r.name, r.people, r.passes, r.rejected]));
   add("Ingresos por hora", ["Hora", "Ingresos"], input.byHour.map((r) => [r.label, r.entries]));
   add("Por portero", ["Portero", "Ingresos", "Rechazos"], input.byOperator.map((r) => [r.name, r.entries, r.rejected]));
   add("Lecturas rechazadas", ["Motivo", "Lecturas"], input.rejected.map((r) => [r.label, r.count]));
@@ -369,6 +372,8 @@ export function accessReportMessage(input: AccessReportSummary & { to: string; a
     t.exits ? `${t.exits} salida(s)` : null,
     t.insideNow && t.exits ? `${t.insideNow} adentro al generar el reporte` : null,
     t.cancelled ? `${t.cancelled} acceso(s) anulado(s), no cuentan` : null,
+    input.wristbands ? `${input.wristbands.linked} con manilla vinculada` : null,
+    input.wristbands?.withoutMainEntry ? `${input.wristbands.withoutMainEntry} pasaron a una zona interna sin ingreso principal` : null,
     `${t.rejected} lectura(s) rechazada(s)`,
   ].filter(Boolean) as string[];
 
@@ -383,7 +388,7 @@ export function accessReportMessage(input: AccessReportSummary & { to: string; a
      ${times.length ? `<p style="margin:6px 0;font-size:14px;line-height:1.6">${times.map(esc).join("<br>")}</p>` : ""}
      <p style="margin:6px 0 10px;font-size:14px;color:${MUTED}">${extra.map(esc).join(" · ")}</p>
      ${sections.join("")}
-     <p style="line-height:1.55;font-size:14px">En el Excel adjunto está el detalle: cada persona con su código, tipo, si ingresó, a qué hora, por qué puerta y con qué portero, y cada lectura de la puerta.</p>
+     <p style="line-height:1.55;font-size:14px">En el Excel adjunto está el detalle: cada persona con su código, tipo, si ingresó, a qué hora, por qué puerta y con qué portero${input.wristbands ? ", la manilla que tiene vinculada y sus pasos por las zonas internas" : ""}, y cada lectura de la puerta.</p>
      <p style="margin:22px 0">${button(input.link, "Ver el reporte en el panel")}</p>
      <p style="color:${MUTED};font-size:12px">Generado: ${esc(input.generatedLabel)}${input.final ? "" : ". La función puede seguir en curso: los números pueden cambiar."}</p>`,
   );

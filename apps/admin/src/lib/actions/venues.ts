@@ -327,7 +327,7 @@ export async function createVenueFromTemplateAction(_prev: FormState, formData: 
     }
     const zoneIds = new Map<string, string>();
     for (const z of template.accessZones) {
-      zoneIds.set(z.name, (await tx.accessZone.create({ data: { venueId: created.id, name: z.name, level: z.level, color: z.color } })).id);
+      zoneIds.set(z.name, (await tx.accessZone.create({ data: { venueId: created.id, name: z.name, level: z.level, color: z.color, internal: z.level >= 2 } })).id);
     }
     for (const g of template.gates) {
       await tx.accessPoint.create({ data: { venueId: created.id, name: g.name, direction: g.direction, zoneId: g.zone ? (zoneIds.get(g.zone) ?? null) : null } });
@@ -730,6 +730,11 @@ const zoneSchema = z.object({
   color: z.string().regex(/^#[0-9a-fA-F]{6}$/, "Color inválido.").default("#2E9E6A"),
   /** Casilla "bloquear al llenarse": con el aforo lleno, la puerta no deja entrar (sin marcar, el aforo solo informa). */
   blockWhenFull: z
+    .literal("on")
+    .optional()
+    .transform((v) => v === "on"),
+  /** Casilla «Zona interna»: en los eventos con «Manillas con QR», sus puertas leen la manilla y no la entrada. */
+  internal: z
     .literal("on")
     .optional()
     .transform((v) => v === "on"),

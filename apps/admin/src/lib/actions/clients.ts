@@ -42,6 +42,9 @@ export async function updateClientAccessAction(_prev: FormState, formData: FormD
   if (!event.clientId) return { error: "Primero asigna un cliente al evento (en Editar datos del evento)." };
 
   const enabled = formData.get("enabled") === "on";
+  if (enabled && event.mode === "CONTROL") {
+    return { error: "Un evento de control no tiene espacio del cliente: sus accesos y reportes son solo para iPass." };
+  }
   const untilRaw = String(formData.get("until") ?? "").trim();
   let until: Date | null = null;
   if (enabled) {

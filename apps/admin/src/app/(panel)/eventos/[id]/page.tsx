@@ -37,6 +37,7 @@ import { buyerPreviewUrl } from "@/lib/preview";
 import { ROLES, allowedCategories, requireStaff } from "@/lib/session";
 import { venueChoices } from "@/lib/venue-choices";
 import { EventFields } from "../event-fields";
+import { WristbandSetupCard } from "./wristband-setup";
 
 export const metadata: Metadata = { title: "Evento" };
 
@@ -140,6 +141,7 @@ export default async function EventDetailPage({ params, searchParams }: Props) {
           <p className="text-sm text-[var(--ink-muted)]">
             {CATEGORY_LABEL[event.category]} · {MODE_LABEL[event.mode]}
             {event.cashless && " · Usa cashless"}
+            {event.wristbandAccess && " · Manillas con QR"}
             {clientMode && <> · {event.client ? `Cliente: ${event.client.name}` : "Evento propio"}</>}
             {!guestList && !control && (
               <>
@@ -182,6 +184,11 @@ export default async function EventDetailPage({ params, searchParams }: Props) {
               <Link href={`/eventos/${event.id}/vendidas`} className="btn text-xs" title="Cada entrada vendida con su comprador, su titular actual y la etapa en que se vendió">
                 Entradas vendidas
               </Link>
+              {event.wristbandAccess && (
+                <Link href={`/eventos/${event.id}/accesos`} className="btn text-xs" title="Quién entró, qué manilla tiene cada entrada y sus pasos por las zonas internas">
+                  Reporte de accesos
+                </Link>
+              )}
               <Link href={`/eventos/${event.id}/reporte`} className="btn text-xs">
                 Reporte
               </Link>
@@ -295,6 +302,7 @@ export default async function EventDetailPage({ params, searchParams }: Props) {
                   </ul>
                 )}
               </section>
+              {event.wristbandAccess && <WristbandSetupCard eventId={event.id} readOnly={staff.readOnly} />}
             </>
           )}
 
@@ -461,6 +469,7 @@ export default async function EventDetailPage({ params, searchParams }: Props) {
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <h2 className="eyebrow">Espacio del cliente</h2>
                 {event.client &&
+                  !control &&
                   (accessOpen ? (
                     <span className="badge bg-[var(--success-soft)] text-[var(--success)]">
                       Abierto hasta {formatDateTime(event.clientAccessUntil!, tz)}
@@ -469,7 +478,13 @@ export default async function EventDetailPage({ params, searchParams }: Props) {
                     <span className="badge bg-[var(--surface-2)] text-[var(--ink-dim)]">Cerrado</span>
                   ))}
               </div>
-              {!event.client ? (
+              {control ? (
+                <p className="text-sm text-[var(--ink-muted)]">
+                  {event.client ? <>Evento de control para {event.client.name}. </> : null}
+                  Un evento de control no tiene espacio del cliente: los accesos, el reporte y los nombres y carnets son
+                  solo para iPass.
+                </p>
+              ) : !event.client ? (
                 <p className="text-sm text-[var(--ink-muted)]">
                   Es un evento propio. Para que un organizador lo siga, asígnale un cliente en &ldquo;Editar datos del
                   evento&rdquo;.

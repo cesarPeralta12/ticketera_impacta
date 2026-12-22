@@ -9,7 +9,7 @@ const { sendMail, createTransport } = vi.hoisted(() => {
 });
 vi.mock("nodemailer", () => ({ default: { createTransport } }));
 
-import { sendEmail, ticketsMessage, verifyEmailMessage } from "./index";
+import { accessReportMessage, sendEmail, ticketsMessage, verifyEmailMessage } from "./index";
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -126,6 +126,34 @@ describe("correo", () => {
     expect(mixed.text).not.toContain("un solo ingreso");
     expect(mixed.html).toContain("Permite salir y volver a entrar (hasta 2 ingresos)");
     expect(mixed.text).toContain("VIP · ZZ998-8AABB · Permite salir y volver a entrar");
+  });
+
+  it("el reporte de accesos habla de manillas y zonas internas solo si el evento las usa", () => {
+    const base = {
+      to: "reportes@ipass.test",
+      eventTitle: "Congreso",
+      sessionLabel: "lun, 21 dic 2026, 20:00 · Teatro",
+      generatedLabel: "lun, 21 dic 2026, 23:30",
+      final: true,
+      totals: { loaded: 4, entered: 3, missing: 1, cancelled: 0, reentries: 0, exits: 0, rejected: 1, insideNow: 3 },
+      firstEntry: null,
+      lastEntry: null,
+      peak: null,
+      byType: [],
+      byGate: [],
+      byHour: [],
+      byOperator: [],
+      rejected: [],
+      link: "http://localhost:3001/eventos/e/accesos",
+      attachment: { filename: "reporte.xlsx", content: Buffer.from("x") },
+    };
+    const plain = accessReportMessage(base);
+    expect(plain.html + plain.text).not.toMatch(/manilla|zona interna/i);
+    const zones = accessReportMessage({ ...base, wristbands: { linked: 3, passes: 5, withoutMainEntry: 1, byZone: [{ name: "Camerinos", people: 2, passes: 5, rejected: 1 }] } });
+    expect(zones.text).toContain("Camerinos | 2 | 5 | 1");
+    expect(zones.text).toContain("3 con manilla vinculada");
+    expect(zones.text).toContain("1 pasaron a una zona interna sin ingreso principal");
+    expect(zones.html).toContain("la manilla que tiene vinculada");
   });
 
   it("con Resend manda la API key, el remitente y las imágenes como adjuntos en línea", async () => {

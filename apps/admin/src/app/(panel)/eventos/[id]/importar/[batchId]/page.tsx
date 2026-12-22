@@ -7,7 +7,7 @@ import { getImportContext, getImportSummary, prisma } from "@ticketera/db";
 import { ActionForm } from "@/components/action-form";
 import { confirmImportAction, discardImportAction, emailImportAction, undoImportAction } from "@/lib/actions/imports";
 import { PAPER_FORMATS, PAPER_LABEL } from "@/lib/print/tickets-pdf";
-import { IMPORT_STATUS, TICKET_STATUS } from "@/lib/labels";
+import { IMPORT_STATUS, ticketStatusLabel } from "@/lib/labels";
 import { ROLES, requireStaff, visibleEvent } from "@/lib/session";
 
 export const metadata: Metadata = { title: "Importación" };
@@ -50,6 +50,7 @@ export default async function ImportBatchPage({ params }: Props) {
   // Entradas de otro proveedor: se leen con su propio código y no se les envía otra entrada.
   const external = batch.codeRule !== null;
   const withCode = batch.rows.filter((r) => r.externalCode).length;
+  const withWristband = event.wristbandAccess ? batch.rows.filter((r) => r.wristbandCode).length : 0;
   // Si todos los errores son de falta de cupo, se puede importar igual pasando el cupo, con una confirmación expresa.
   const seatRows = batch.errors.filter((e) => e.kind === "seat" && e.pendingRow).map((e) => e.pendingRow as { ticketTypeId: string; typeName: string });
   const seatTypes = [...new Map(seatRows.map((r) => [r.ticketTypeId, r.typeName])).entries()].map(([typeId, name]) => ({ typeId, name, count: seatRows.filter((r) => r.ticketTypeId === typeId).length }));
@@ -71,7 +72,7 @@ export default async function ImportBatchPage({ params }: Props) {
             totalAmount: true,
             ticketsEmailedAt: true,
             items: { select: { name: true, seat: { select: { label: true } } } },
-            tickets: { select: { status: true, externalCode: true, credit: { select: { tableNumber: true } } } },
+            tickets: { select: { status: true, externalCode: true, credit: { select: { tableNumber: true } }, wristbands: { where: { activeKey: { not: null } }, select: { code: true } } } },
           },
         });
 
@@ -101,6 +102,12 @@ export default async function ImportBatchPage({ params }: Props) {
           <p className="mt-2 rounded-md bg-[var(--warn-soft)] px-3 py-2 text-sm text-[var(--warn)]">
             {withCode} entrada(s) traen el código de otro proveedor: en la puerta se leen con ese código y no se les envía otra entrada
             por correo (ya tienen la suya). Los teléfonos de puerta necesitan la app <strong>1.8.0</strong> o más nueva para leerlas.
+          </p>
+        )}
+        {withWristband > 0 && batch.status !== "UNDONE" && (
+          <p className="mt-2 rounded-md bg-[var(--info-soft)] px-3 py-2 text-sm text-[var(--info)]">
+            {withWristband} fila(s) traen su manilla con QR: {batch.status === "CONFIRMED" ? "quedaron vinculadas" : "quedan vinculadas al confirmar"}.
+            {batch.rows.length > withWristband && ` ${batch.rows.length - withWristband} sin manilla: se vinculan una por una, desde el evento o en Boletería.`}
           </p>
         )}
       </div>
@@ -182,6 +189,7 @@ export default async function ImportBatchPage({ params }: Props) {
                       <tr>
                         <th className="py-1 font-normal">Fila</th>
                         {external && <th className="py-1 font-normal">Código</th>}
+                        {withWristband > 0 && <th className="py-1 font-normal">Manilla</th>}
                         <th className="py-1 font-normal">Nombre</th>
                         <th className="py-1 font-normal">Carnet</th>
                         <th className="py-1 font-normal">Correo</th>
@@ -195,6 +203,7 @@ export default async function ImportBatchPage({ params }: Props) {
                         <tr key={r.line}>
                           <td className="py-1.5 font-mono text-xs text-[var(--ink-dim)]">{r.line}</td>
                           {external && <td className="py-1.5 font-mono text-xs">{r.externalCode ?? "— (iPass le da uno)"}</td>}
+                          {withWristband > 0 && <td className="py-1.5 font-mono text-xs">{r.wristbandCode ?? "—"}</td>}
                           <td className="py-1.5">{r.name}</td>
                           <td className="py-1.5">{r.document ?? "—"}</td>
                           <td className="py-1.5">{r.email ?? "—"}</td>
@@ -353,6 +362,7 @@ export default async function ImportBatchPage({ params }: Props) {
                   <tr>
                     <th className="py-1 font-normal">Nombre</th>
                     {external && <th className="py-1 font-normal">{control ? "Código de acceso" : "Código del proveedor"}</th>}
+                    {event.wristbandAccess && <th className="py-1 font-normal">Manilla</th>}
                     <th className="py-1 font-normal">Carnet</th>
                     <th className="py-1 font-normal">Tipo</th>
                     <th className="py-1 font-normal">Butaca o mesa</th>
@@ -364,12 +374,13 @@ export default async function ImportBatchPage({ params }: Props) {
                 <tbody className="divide-y divide-[var(--border)]">
                   {orders.map((o) => {
                     const ticket = o.tickets[0];
-                    const state = ticket ? TICKET_STATUS[o.tickets.some((t) => t.status === "USED") ? "USED" : ticket.status] : null;
+                    const state = ticket ? ticketStatusLabel(o.tickets.some((t) => t.status === "USED") ? "USED" : ticket.status, control) : null;
                     const table = ticket?.credit?.tableNumber;
                     return (
                       <tr key={o.code}>
                         <td className="py-1.5">{o.buyerName}</td>
                         {external && <td className="py-1.5 font-mono text-xs">{ticket?.externalCode ?? "—"}</td>}
+                        {event.wristbandAccess && <td className="py-1.5 font-mono text-xs">{ticket?.wristbands[0]?.code ?? "—"}</td>}
                         <td className="py-1.5">{o.buyerDocument ?? "—"}</td>
                         <td className="py-1.5">
                           {o.items[0]?.name}

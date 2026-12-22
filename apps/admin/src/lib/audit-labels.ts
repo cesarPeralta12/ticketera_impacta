@@ -13,6 +13,9 @@ export const AUDIT_ACTION_LABEL: Record<string, string> = {
   "ticket.key_issued": "Entrada de QR dinámico abierta en un celular",
   "ticket.nfc_linked": "Tarjeta NFC vinculada a una entrada",
   "ticket.nfc_replaced": "Tarjeta NFC de una entrada reemplazada",
+  "ticket.wristband_linked": "Manilla con QR vinculada a una entrada",
+  "ticket.wristband_replaced": "Manilla con QR de una entrada reemplazada",
+  "ticket.wristband_revoked": "Manilla con QR dada de baja",
   "wristband.batch_create": "Lote de manillas creado",
   "wristband.batch_confirm": "Lote de manillas confirmado",
   "wristband.batch_discard": "Lote de manillas descartado",
@@ -73,6 +76,10 @@ export function describeData(action: string, data: unknown): string {
     case "ticket.nfc_linked":
     case "ticket.nfc_replaced":
       return `entrada ${typeof d.code === "string" ? d.code : ""}${typeof d.model === "string" ? ` · ${d.model}` : ""}`;
+    case "ticket.wristband_linked":
+    case "ticket.wristband_replaced":
+    case "ticket.wristband_revoked":
+      return `entrada ${typeof d.code === "string" ? d.code : ""} · manilla ${typeof d.wristband === "string" ? d.wristband : ""}${typeof d.previous === "string" ? ` (antes ${d.previous})` : ""}${typeof d.reason === "string" ? ` · ${d.reason}` : ""}`;
     case "scan.batch":
       return `${d.total ?? 0} lectura(s): ${d.accepted ?? 0} entraron, ${d.rejected ?? 0} rechazadas${d.expired ? `, ${d.expired} QR vencidos` : ""}${d.offline ? `, ${d.offline} sin conexión` : ""}${d.BAD_PROOF ? ` · ${d.BAD_PROOF} con prueba SOSPECHOSA` : ""}`;
     default: {

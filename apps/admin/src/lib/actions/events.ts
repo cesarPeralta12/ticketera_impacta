@@ -24,6 +24,7 @@ import {
   zonedDateTimeToUtc,
 } from "@ticketera/core";
 import {
+  activeWristbands,
   cashlessEvent,
   DomainError,
   EventCategory,
@@ -79,6 +80,11 @@ const eventSchema = z.object({
     .literal("on")
     .optional()
     .transform((v) => v === "on"),
+  /** Casilla «Manillas con QR»: la entrada abre la puerta principal y la manilla vinculada, las zonas internas. */
+  wristbandAccess: z
+    .literal("on")
+    .optional()
+    .transform((v) => v === "on"),
   // Condiciones y contacto (todo opcional; vacío = no se muestra).
   minAge: z.coerce.number().int().refine((n) => (MIN_AGE_OPTIONS as readonly number[]).includes(n), "Edad no válida.").optional(),
   requiredDocument: z.string().max(120).optional(),
@@ -95,7 +101,10 @@ const eventSchema = z.object({
  * eventos» ni pasa a cashless.
  */
 function controlData(data: z.infer<typeof eventSchema>) {
-  return data.mode === "CONTROL" ? { ...data, transfersEnabled: false, small: false, cashless: false } : data;
+  // Un evento de control es solo de iPass: tampoco tiene espacio del cliente (la lista lleva nombres y carnets).
+  return data.mode === "CONTROL"
+    ? { ...data, transfersEnabled: false, small: false, cashless: false, clientAccessEnabled: false, clientAccessUntil: null }
+    : data;
 }
 
 /** Solo iPass crea eventos de control (o deja como está uno que ya lo es). */
@@ -196,8 +205,15 @@ export async function updateEventAction(_prev: FormState, formData: FormData): P
     // Cambiar de venta a invitados o a control (o al revés) con entradas emitidas mezclaría los flujos.
     const issued = await prisma.ticket.count({ where: { session: { eventId: event.id }, status: { in: ["VALID", "USED"] } } });
     if (issued > 0) {
-      return { fieldErrors: { mode: `No se puede cambiar la modalidad: el evento ya tiene ${issued} entrada(s) emitida(s).` } };
+      const what = event.mode === "CONTROL" ? `${issued} acceso(s) cargado(s)` : `${issued} entrada(s) emitida(s)`;
+      return { fieldErrors: { mode: `No se puede cambiar la modalidad: el evento ya tiene ${what}.` } };
     }
+  }
+
+  if (event.wristbandAccess && !parsed.data.wristbandAccess) {
+    // Sin la opción, las manillas ya entregadas dejarían de abrir las zonas internas.
+    const linked = await activeWristbands(prisma, event.id);
+    if (linked > 0) return { fieldErrors: { wristbandAccess: `No se puede quitar «Manillas con QR»: ya hay ${linked} manilla(s) vinculada(s).` } };
   }
 
   await prisma.event.update({

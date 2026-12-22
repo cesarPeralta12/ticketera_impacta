@@ -1,11 +1,22 @@
 import { createHash, randomBytes } from "node:crypto";
-import { deriveTicketKey, printedOpensDoor, tableLabel, toBase64Url, type PrintStateName } from "@ticketera/core";
+import {
+  WRISTBAND_CODE_RULE,
+  chipCredentialCode,
+  deriveTicketKey,
+  gateAccess,
+  normalizeExternalCode,
+  printedOpensDoor,
+  tableLabel,
+  toBase64Url,
+  type PrintStateName,
+} from "@ticketera/core";
 import { prisma } from "../client";
 import type { AccessMethod, StaffRole } from "../generated/prisma/client";
 import { externalCodeRules } from "./access";
 import { verifyStaffCredentials } from "./accounts";
 import { expireTimedTickets } from "./nightlife";
 import { requireEnv } from "./shared";
+import { zoneChecksExit } from "./wristband-reading";
 
 /** Roles que pueden entrar a la app: puerta (portero) y barra. */
 export const DOOR_APP_ROLES: StaffRole[] = ["OWNER", "ADMIN", "OPERATOR", "BAR"];
@@ -212,7 +223,7 @@ export async function revokeDevice(deviceTokenId: string, organizationId: string
 }
 
 /** Métodos de lectura que admiten las entradas de una función (y de una puerta, si tiene secciones). */
-async function sessionMethods(sessionId: string, gateSectionIds?: string[]): Promise<AccessMethod[]> {
+async function sessionMethods(sessionId: string, gateSectionIds?: string[], wristbands = false): Promise<AccessMethod[]> {
   const types = await prisma.ticketType.findMany({
     where: {
       sessionId,
@@ -221,6 +232,8 @@ async function sessionMethods(sessionId: string, gateSectionIds?: string[]): Pro
     select: { accessMethods: true },
   });
   const found = new Set(types.flatMap((t) => t.accessMethods));
+  // Las manillas se leen por su QR aunque las entradas solo admitan otro método.
+  if (wristbands) found.add("QR");
   return ALL_ACCESS_METHODS.filter((m) => found.has(m));
 }
 
@@ -245,7 +258,7 @@ export async function getDoorAssignments(staff: DoorStaff) {
   };
   const supervised = { ...where, OR: [{ event: { mode: { not: "CONTROL" as const } } }, { doorAssignments: { some: { userId: staff.id } } }] };
   const include = {
-    event: { select: { title: true, mode: true } },
+    event: { select: { title: true, mode: true, wristbandAccess: true } },
     venue: {
       select: {
         name: true,
@@ -288,7 +301,7 @@ export async function getDoorAssignments(staff: DoorStaff) {
         timezone: session.venue.timezone,
         /** Si el portero tiene una puerta asignada, solo esa; si no, puede elegir cualquiera. */
         gates: (assigned ? [assigned] : session.venue.accessPoints).map((g) => ({ id: g.id, name: g.name })),
-        methods: await sessionMethods(session.id, assigned?.sections.map((s) => s.id)),
+        methods: await sessionMethods(session.id, assigned?.sections.map((s) => s.id), session.event.wristbandAccess),
       };
     }),
   );
@@ -326,19 +339,22 @@ const STATUS_CODE = { VALID: "V", USED: "U", CANCELLED: "C" } as const;
  * - No incluye el secreto del QR: el teléfono valida que el código exista en la lista. Las entradas de QR
  *   dinámico (solo las de las secciones de esta puerta) llevan además su LLAVE, para recalcular la prueba sin
  *   internet; `syncedAt` es la hora del servidor con la que el teléfono calibra su reloj.
+ * - Con «Manillas con QR», cada persona baja como dos filas: su entrada y su manilla (`WristbandRows`). En la puerta principal
+ *   solo la entrada figura como de esa puerta y en una zona interna, solo la manilla: así la app, que decide sin internet
+ *   con esta lista, separa las dos credenciales sin necesitar una versión nueva.
  */
 export async function getDoorDownload(input: { sessionId: string; accessPointId?: string; since?: Date }) {
   const session = await prisma.eventSession.findUnique({
     where: { id: input.sessionId },
     include: {
-      event: { select: { title: true } },
+      event: { select: { title: true, wristbandAccess: true } },
       venue: {
         select: {
           name: true,
           timezone: true,
-          accessPoints: { orderBy: { name: "asc" }, include: { sections: { select: { id: true, name: true } } } },
+          accessPoints: { orderBy: { name: "asc" }, include: { sections: { select: { id: true, name: true } }, zone: { select: { internal: true } } } },
           sections: { select: { id: true, name: true } },
-          zones: { orderBy: { level: "asc" }, select: { id: true, name: true } },
+          zones: { orderBy: { level: "asc" }, select: { id: true, name: true, internal: true } },
         },
       },
     },
@@ -353,6 +369,11 @@ export async function getDoorDownload(input: { sessionId: string; accessPointId?
   const restricted = gateSections.size > 0;
   const since = input.since;
   const syncedAt = new Date();
+  // Manillas con QR: qué lee esta puerta (sin puerta elegida cuenta como la principal).
+  const separate = session.event.wristbandAccess;
+  const internalGate = separate && gateAccess(gate) === "INTERNAL";
+  const internalZones = new Set(session.venue.zones.filter((z) => z.internal).map((z) => z.id));
+  const zoneHasExit = internalGate && gate?.zoneId ? await zoneChecksExit(gate.zoneId) : false;
 
   const tickets = await prisma.ticket.findMany({
     where: {
@@ -371,6 +392,8 @@ export async function getDoorDownload(input: { sessionId: string; accessPointId?
               { lastMovementAt: { gte: since } },
               // Se le vinculó (o cambió) la tarjeta NFC.
               { nfcLinkedAt: { gte: since } },
+              // Se le vinculó, cambió o dio de baja la manilla con QR.
+              ...(separate ? [{ wristbands: { some: { OR: [{ linkedAt: { gte: since } }, { revokedAt: { gte: since } }] } } }] : []),
             ],
           }
         : {}),
@@ -393,11 +416,14 @@ export async function getDoorDownload(input: { sessionId: string; accessPointId?
       externalCode: true,
       externalKey: true,
       nfcUid: true,
+      wristbands: { orderBy: { linkedAt: "desc" }, take: 20, select: { code: true, key: true, activeKey: true } },
     },
   });
   const secret = tickets.some((t) => t.ticketType.qrMode === "DYNAMIC") ? requireEnv("TICKET_QR_SECRET") : "";
   // Entradas importadas con el código de un tercero: la app las reconoce limpiando la lectura con estas reglas.
   const codeRules = await externalCodeRules(session.eventId);
+  // Con manillas, la app también las reconoce por esta vía: su QR se limpia con la regla de siempre.
+  if (separate && !codeRules.some((rule) => JSON.stringify(rule) === JSON.stringify(WRISTBAND_CODE_RULE))) codeRules.push(WRISTBAND_CODE_RULE);
 
   // Última lectura aceptada de las entradas que ya se usaron: cuándo, quién (operador) y por qué puerta, para decirlo en «Ya
   // utilizada» y en la consulta.
@@ -416,6 +442,121 @@ export async function getDoorDownload(input: { sessionId: string; accessPointId?
         })
       ).flatMap((t) => (t.oldCode ? [t.oldCode] : []))
     : [];
+
+  /**
+   * Con «Manillas con QR»: las filas de la manilla (y del chip NFC) de una entrada. Van aparte de la entrada, con el código
+   * «QR-…» o «NFC-…», y en una zona interna describen dónde está la persona respecto de ESA zona:
+   * - puede pasar (también la primera vez, aunque la puerta principal todavía no haya subido su ingreso);
+   * - si la zona controla la salida, quien ya está adentro tiene que salir antes de volver a entrar.
+   */
+  type Row = (typeof tickets)[number];
+  const linkedElsewhere = separate ? await activeKeysOf(input.sessionId, tickets) : new Map<string, string>();
+  const wristbandRows = (t: Row, person: { holder: string; document: string | null; lastRead?: LastRead }, valid: boolean, sectionOk: boolean) => {
+    const active = t.wristbands.find((w) => w.activeKey !== null);
+    // La última dada de baja sigue en la lista como anulada (para decirlo), salvo que ya sea de otra persona.
+    const shown = active ?? t.wristbands.find((w) => !linkedElsewhere.has(w.key));
+    if (!active && !shown && t.wristbands.length > 0) revoked.push(wristbandRowCode(t.code));
+    const cards = [
+      ...(shown ? [{ code: wristbandRowCode(t.code), externalKey: shown.key, externalCode: shown.code, methods: ["QR", "BARCODE"], active: Boolean(active) }] : []),
+      ...(t.nfcUid && internalGate
+        ? [{ code: chipCredentialCode(t.code), externalKey: normalizeExternalCode(chipCredentialCode(t.code), WRISTBAND_CODE_RULE)!, nfcUid: t.nfcUid, methods: ["NFC"], active: true }]
+        : []),
+    ];
+    return cards.map(({ active: works, methods, ...card }) => {
+      if (!internalGate) {
+        const about = sectionOk ? { holder: person.holder, type: `${t.ticketType.name} · la manilla es para las zonas internas` } : {};
+        return { ...card, status: valid && works ? STATUS_CODE.VALID : STATUS_CODE.CANCELLED, sectionId: null, mine: false, ...about };
+      }
+      const entered = t.status === "USED";
+      const inZone = entered && t.inside && t.zoneId === gate!.zoneId;
+      // En la salida de una zona la app exige que figure adentro; si no se sabe (no pasó por la puerta principal), se acepta.
+      const inside = gate!.direction === "OUT" ? inZone || !entered : gate!.direction === "BOTH" ? inZone : entered && t.inside;
+      const zoneIds = t.ticketType.zones.map((z) => z.id);
+      return {
+        ...card,
+        status: !valid || !works ? STATUS_CODE.CANCELLED : inside ? STATUS_CODE.USED : STATUS_CODE.VALID,
+        sectionId: t.ticketType.sectionId,
+        mine: sectionOk,
+        ...person,
+        type: `${t.ticketType.name} · manilla`,
+        seat: null,
+        methods,
+        dynamic: false,
+        inside,
+        // Sin control de salida, estar en la zona no impide volver a pasar: para la app siempre viene de otra parte.
+        zoneId: inZone && gate!.direction === "IN" && !zoneHasExit ? null : inside ? t.zoneId : null,
+        entries: inside ? 1 : 0,
+        maxEntries: 1,
+        // Solo las zonas internas que abre. Si no abre ninguna, una que no existe: con la lista vacía la app abriría todas.
+        zoneIds: zoneIds.length === 0 ? [] : zoneIds.some((z) => internalZones.has(z)) ? zoneIds.filter((z) => internalZones.has(z)) : ["-"],
+      };
+    });
+  };
+  // Una manilla que era de otra entrada y ahora es de una de estas: el teléfono saca la fila vieja.
+  if (separate && since) revoked.push(...(await previousOwners(input.sessionId, tickets)));
+
+  const rows = await Promise.all(
+    tickets.map(async (t) => {
+      const sectionId = t.ticketType.sectionId;
+      const mine = !restricted || (sectionId !== null && gateSections.has(sectionId));
+      // Entrada impresa que todavía no se vendió (lote "activada al vender"): en el teléfono figura anulada.
+      const inactive = t.status === "VALID" && t.printBatch !== null && !printedOpensDoor(t.printBatch.mode, (t.printState ?? "STOCK") as PrintStateName);
+      // Salió y le quedan ingresos: para el teléfono vuelve a estar sin usar.
+      const canReenter = t.status === "USED" && !t.inside && (t.ticketType.maxEntries === 0 || t.entries < t.ticketType.maxEntries);
+      const read = reads.get(t.id);
+      const person = {
+        holder: t.holderName ?? t.order.buyerName,
+        // Titular actual: si la entrada se transfirió, el carnet es el de quien la recibió.
+        document: t.holderDocument ?? t.order.buyerDocument,
+      };
+      const extra = separate ? wristbandRows(t, { ...person, ...(read ? { lastRead: read } : {}) }, t.status !== "CANCELLED" && !inactive, mine) : [];
+      const base = {
+        code: t.code,
+        status: inactive ? STATUS_CODE.CANCELLED : canReenter ? STATUS_CODE.VALID : STATUS_CODE[t.status],
+        sectionId,
+        mine,
+        // Entrada importada: la clave de su código externo (nuevo; solo si la tiene), para reconocerla sin internet.
+        ...(t.externalKey ? { externalKey: t.externalKey } : {}),
+        // Tarjeta o manilla NFC vinculada (nuevo; solo si la tiene): su número de serie, para reconocerla sin internet.
+        ...(t.nfcUid && !internalGate ? { nfcUid: t.nfcUid } : {}),
+      };
+      if (internalGate) {
+        // La entrada no abre una zona interna: se reconoce y se dice qué hay que leer.
+        const linked = t.nfcUid !== null || t.wristbands.some((w) => w.activeKey !== null);
+        const about = mine ? { holder: person.holder, type: `${t.ticketType.name} · ${linked ? "aquí se lee la manilla" : "todavía no tiene manilla"}` } : {};
+        return [{ ...base, sectionId: null, mine: false, ...about }, ...extra];
+      }
+      if (!mine) return [base, ...extra];
+      const dynamic = t.ticketType.qrMode === "DYNAMIC";
+      return [
+        {
+          ...base,
+          // Última lectura aceptada (nuevo; solo si ya se usó): cuándo, quién y por qué puerta.
+          ...(read ? { lastRead: read } : {}),
+          ...person,
+          type: t.ticketType.name,
+          // El código del tercero tal como vino (nuevo; solo en importadas), para mostrarlo en la pantalla del resultado.
+          ...(t.externalCode ? { externalCode: t.externalCode } : {}),
+          // En un boliche, la mesa de la persona va donde iría la butaca.
+          seat: tableLabel(t.ticketType.name, t.credit?.tableNumber, t.credit?.seat?.label) ?? t.seat?.label ?? null,
+          methods: t.ticketType.accessMethods,
+          // QR dinámico: el teléfono recalcula la prueba con esta llave (solo de las entradas de su puerta).
+          dynamic,
+          // Presencia y reglas (para puertas de salida, reingreso y zonas): si está adentro, cuántas veces entró, cuántas
+          // puede (0 = sin límite) y qué zonas abre (vacío = las de siempre).
+          inside: t.inside,
+          // Zona en la que está ahora (lecturas de cualquier teléfono): así otra puerta sabe si ya está en esa zona. Con
+          // manillas, para la puerta principal estar en una zona interna es estar adentro (la entrada no vuelve a pasar).
+          zoneId: separate && t.zoneId && internalZones.has(t.zoneId) ? (gate?.zoneId ?? null) : t.zoneId,
+          entries: t.entries,
+          maxEntries: t.ticketType.maxEntries,
+          zoneIds: t.ticketType.zones.map((z) => z.id),
+          ...(dynamic ? { key: toBase64Url(await deriveTicketKey(secret, t.code)) } : {}),
+        },
+        ...extra,
+      ];
+    }),
+  );
 
   return {
     syncedAt: syncedAt.toISOString(),
@@ -445,55 +586,32 @@ export async function getDoorDownload(input: { sessionId: string; accessPointId?
     sections: Object.fromEntries(session.venue.sections.map((s) => [s.id, s.name])),
     // Nombre de cada zona por id (nuevo): para mostrar qué zonas abre cada entrada (zoneIds).
     zones: Object.fromEntries(session.venue.zones.map((z) => [z.id, z.name])),
-    tickets: await Promise.all(
-      tickets.map(async (t) => {
-        const sectionId = t.ticketType.sectionId;
-        const mine = !restricted || (sectionId !== null && gateSections.has(sectionId));
-        // Entrada impresa que todavía no se vendió (lote "activada al vender"): en el teléfono figura anulada.
-        const inactive = t.status === "VALID" && t.printBatch !== null && !printedOpensDoor(t.printBatch.mode, (t.printState ?? "STOCK") as PrintStateName);
-        // Salió y le quedan ingresos: para el teléfono vuelve a estar sin usar.
-        const canReenter = t.status === "USED" && !t.inside && (t.ticketType.maxEntries === 0 || t.entries < t.ticketType.maxEntries);
-        const base = {
-          code: t.code,
-          status: inactive ? STATUS_CODE.CANCELLED : canReenter ? STATUS_CODE.VALID : STATUS_CODE[t.status],
-          sectionId,
-          mine,
-          // Entrada importada: la clave de su código externo (nuevo; solo si la tiene), para reconocerla sin internet.
-          ...(t.externalKey ? { externalKey: t.externalKey } : {}),
-          // Tarjeta o manilla NFC vinculada (nuevo; solo si la tiene): su número de serie, para reconocerla sin internet.
-          ...(t.nfcUid ? { nfcUid: t.nfcUid } : {}),
-        };
-        if (!mine) return base;
-        const dynamic = t.ticketType.qrMode === "DYNAMIC";
-        const read = reads.get(t.id);
-        return {
-          ...base,
-          // Última lectura aceptada (nuevo; solo si ya se usó): cuándo, quién y por qué puerta.
-          ...(read ? { lastRead: read } : {}),
-          holder: t.holderName ?? t.order.buyerName,
-          // Titular actual: si la entrada se transfirió, el carnet es el de quien la recibió.
-          document: t.holderDocument ?? t.order.buyerDocument,
-          type: t.ticketType.name,
-          // El código del tercero tal como vino (nuevo; solo en importadas), para mostrarlo en la pantalla del resultado.
-          ...(t.externalCode ? { externalCode: t.externalCode } : {}),
-          // En un boliche, la mesa de la persona va donde iría la butaca.
-          seat: tableLabel(t.ticketType.name, t.credit?.tableNumber, t.credit?.seat?.label) ?? t.seat?.label ?? null,
-          methods: t.ticketType.accessMethods,
-          // QR dinámico: el teléfono recalcula la prueba con esta llave (solo de las entradas de su puerta).
-          dynamic,
-          // Presencia y reglas (para puertas de salida, reingreso y zonas): si está adentro, cuántas veces entró, cuántas
-          // puede (0 = sin límite) y qué zonas abre (vacío = las de siempre).
-          inside: t.inside,
-          // Zona en la que está ahora (lecturas de cualquier teléfono): así otra puerta sabe si ya está en esa zona.
-          zoneId: t.zoneId,
-          entries: t.entries,
-          maxEntries: t.ticketType.maxEntries,
-          zoneIds: t.ticketType.zones.map((z) => z.id),
-          ...(dynamic ? { key: toBase64Url(await deriveTicketKey(secret, t.code)) } : {}),
-        };
-      }),
-    ),
+    tickets: rows.flat(),
   };
+}
+
+/** La fila de la manilla con QR de una entrada en el teléfono: una por entrada, así una manilla nueva pisa a la anterior. */
+const wristbandRowCode = (ticketCode: string) => `QR-${ticketCode}`;
+
+type WithWristbands = { id: string; wristbands: { key: string; activeKey: string | null }[] };
+
+/** De las manillas dadas de baja en estas entradas, cuáles ya están vinculadas a otra (clave → entrada). */
+async function activeKeysOf(sessionId: string, tickets: WithWristbands[]): Promise<Map<string, string>> {
+  const keys = tickets.filter((t) => !t.wristbands.some((w) => w.activeKey !== null)).flatMap((t) => t.wristbands.map((w) => w.key));
+  if (keys.length === 0) return new Map();
+  const rows = await prisma.ticketWristband.findMany({ where: { sessionId, activeKey: { in: keys } }, select: { activeKey: true, ticketId: true } });
+  return new Map(rows.map((r) => [r.activeKey!, r.ticketId]));
+}
+
+/** Filas de manilla que sobran en el teléfono: la de una entrada que tuvo una de estas manillas y se quedó sin ninguna. */
+async function previousOwners(sessionId: string, tickets: WithWristbands[]): Promise<string[]> {
+  const keys = tickets.flatMap((t) => t.wristbands.flatMap((w) => (w.activeKey ? [w.activeKey] : [])));
+  if (keys.length === 0) return [];
+  const rows = await prisma.ticketWristband.findMany({
+    where: { sessionId, key: { in: keys }, activeKey: null, ticketId: { notIn: tickets.map((t) => t.id) }, ticket: { wristbands: { none: { activeKey: { not: null } } } } },
+    select: { ticket: { select: { code: true } } },
+  });
+  return [...new Set(rows.map((r) => wristbandRowCode(r.ticket.code)))];
 }
 
 /** Última lectura aceptada de cada entrada: cuándo, el operador que la hizo y la puerta. */

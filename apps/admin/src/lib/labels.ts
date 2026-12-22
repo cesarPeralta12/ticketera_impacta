@@ -76,6 +76,9 @@ export const MOVEMENT_LABEL = {
   MANUAL: "Corrección manual",
 } as const;
 
+/** Con qué se leyó en la puerta, en un evento con «Manillas con QR». */
+export const CREDENTIAL_LABEL = { TICKET: "Entrada", WRISTBAND: "Manilla" } as const;
+
 export const DIRECTION_LABEL = { IN: "Entrada", OUT: "Salida", BOTH: "Entrada y salida" } as const;
 
 export const ACCESS_METHOD_LABEL = { QR: "QR", BARCODE: "Código de barras", NFC: "NFC" } as const;
@@ -85,6 +88,16 @@ export const TICKET_STATUS = {
   USED: { text: "Ingresó", className: "bg-[var(--surface-2)] text-[var(--ink)]" },
   CANCELLED: { text: "Anulada", className: "bg-[var(--danger-soft)] text-[var(--danger)]" },
 } as const;
+
+/** Lo mismo con las palabras de un evento de control (un acceso, no una entrada), como en el reporte de accesos. */
+export const ACCESS_STATUS = {
+  VALID: { ...TICKET_STATUS.VALID, text: "Sin usar" },
+  USED: TICKET_STATUS.USED,
+  CANCELLED: { ...TICKET_STATUS.CANCELLED, text: "Anulado" },
+} as const;
+
+/** El estado de una entrada, o de un acceso si el evento es de control. */
+export const ticketStatusLabel = (status: keyof typeof TICKET_STATUS, control: boolean) => (control ? ACCESS_STATUS : TICKET_STATUS)[status];
 
 export const IMPORT_STATUS = {
   DRAFT: { text: "Por confirmar", className: "bg-[var(--warn-soft)] text-[var(--warn)]" },

@@ -67,7 +67,7 @@ export default async function BoxOfficePage() {
   const [sessions, day, redeemable] = await Promise.all([
     sessionsOnSale(staff.organization.id, access),
     myDay(staff.id),
-    staff.readOnly ? [] : redeemSessions({ id: staff.id, role: staff.role, organizationId: staff.organization.id }),
+    staff.readOnly ? [] : redeemSessions({ id: staff.id, role: staff.role, organizationId: staff.organization.id, panel: true }),
   ]);
   const currency = staff.organization.currency;
 
@@ -108,9 +108,10 @@ export default async function BoxOfficePage() {
 
       {redeemable.length > 0 && (
         <section className="space-y-2">
-          <h2 className="eyebrow">Canjea tu entrada por un NFC</h2>
+          <h2 className="eyebrow">Tarjetas y manillas</h2>
           <p className="text-sm text-[var(--ink-muted)]">
-            Una a una: lee la entrada del cliente y vincúlale su tarjeta. Carga masiva: lee muchas manillas nuevas seguidas.
+            Una a una: lee la entrada del cliente y vincúlale su manilla con QR o su tarjeta NFC. Carga masiva: lee muchas manillas NFC
+            nuevas seguidas.
           </p>
           <ul className="grid gap-3 md:grid-cols-2">
             {redeemable.map((s) => (
@@ -125,11 +126,13 @@ export default async function BoxOfficePage() {
                 <div className="flex flex-wrap gap-2">
                   {/* Carga completa (no Link): la pantalla de canje es la única con permiso de cámara. */}
                   <a href={`/boleteria/canje/${s.id}`} className="btn btn-primary">
-                    Canjear una a una
+                    {s.event.wristbandAccess ? "Vincular manillas" : "Canjear una a una"}
                   </a>
-                  <Link href={`/boleteria/lotes/${s.id}`} className="btn">
-                    Carga masiva
-                  </Link>
+                  {s.event.mode !== "CONTROL" && s.ticketTypes.some((t) => t.accessMethods.includes("NFC")) && (
+                    <Link href={`/boleteria/lotes/${s.id}`} className="btn">
+                      Carga masiva{s.event.wristbandAccess ? " NFC" : ""}
+                    </Link>
+                  )}
                 </div>
               </li>
             ))}

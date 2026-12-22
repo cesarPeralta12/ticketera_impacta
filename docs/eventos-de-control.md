@@ -20,6 +20,11 @@ puerta y, al terminar cada función, le llega a iPass el reporte de accesos comp
    (si hay más de una) y Butaca. Se sube en «Sube el archivo y revisa»: antes de cargar nada se ve cada fila con su
    error (código repetido, tipo que no existe, falta el código…). Con un solo error no se carga nada; se corrige el
    archivo y se vuelve a subir. Un lote se puede deshacer.
+   - **Varias funciones (por ejemplo, una acreditación de dos días)**: cada persona lleva una fila por función, y puede
+     repetir el mismo código y el mismo carnet en cada una. Los repetidos se revisan **dentro de cada función**: en
+     la puerta, el código vale una vez por función.
+   - Si después de bajar la plantilla cambia la hora de una función, la columna «Función» igual se empareja sola
+     (mismo número, día y lugar). Si cambió algo más, se elige a mano en la ventana antes de revisar.
 5. **Porteros**: Funciones → la función → pestaña «Porteros». Se asigna cada cuenta de portero (rol Portero) y,
    opcionalmente, su puerta. **Solo las cuentas asignadas ven el evento en la app**, aunque sean dueños o
    administradores de la organización.
@@ -32,6 +37,10 @@ puerta y, al terminar cada función, le llega a iPass el reporte de accesos comp
    ingreso, puerta, portero, salidas y rechazos) y *Lecturas* (cada lectura). Abajo se definen los **correos** que lo
    reciben (hasta 10). «Enviar ahora» lo manda en el momento (dice «parcial» si la función no terminó) y no reemplaza al
    automático.
+
+**Con manillas:** si el evento activa «Manillas con QR», cada acceso puede llevar además una manilla para las zonas
+internas (VIP, camerinos). La plantilla suma la columna «Código de manilla» y el reporte, la relación entre ambos códigos.
+Ver [manillas-con-qr.md](manillas-con-qr.md).
 
 ## Reporte automático por correo
 
@@ -51,6 +60,9 @@ puerta y, al terminar cada función, le llega a iPass el reporte de accesos comp
 
 - Crear un evento de control, activarlo, definir los correos y enviar el reporte: solo cuentas de iPass.
 - Los nombres y carnets completos (en pantalla y en el Excel) solo los ve iPass; el resto ve iniciales.
+- Un evento de control **no tiene espacio del cliente**: aunque se le asigne un cliente, la cuenta del cliente no lo ve
+  (ni la lista, ni el detalle, ni la descarga). Al guardar un evento como control, el espacio se cierra solo.
+- No aparece en los filtros de Ventas ni en Promociones (nunca tiene ventas).
 - App de puerta y canje NFC: solo cuentas asignadas a la función y con el evento activo (en los eventos con venta,
   los dueños y administradores siguen viendo todas las funciones).
 
@@ -65,4 +77,5 @@ Migración `20261217120000_eventos_de_control`: valor `CONTROL` en `EventMode`, 
 `packages/db/test/eventos-de-control.test.ts`: no se vende por ningún canal; código obligatorio, monto 0 y cupo igual a
 lo importado (también al deshacer); en la app solo las cuentas asignadas; números del reporte; envío automático una
 sola vez y con reintentos; sin reporte para funciones sin accesos o eventos con venta; en borrador no lo ve nadie en la
-app.
+app; la misma credencial (código y carnet) en dos funciones se carga y entra una vez en cada una.
+`packages/core/src/import-mapping.test.ts` y `import-tickets.test.ts`: repetidos por función.

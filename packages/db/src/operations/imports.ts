@@ -41,12 +41,21 @@ export type ResolvedImportRow = {
   /** Entrada que ya existe fuera de iPass: su código como vino en el archivo y la clave con la que se lee. */
   externalCode?: string | null;
   externalKey?: string | null;
+  /** Manilla con QR de esta persona: queda vinculada a su entrada al confirmar. */
+  wristbandCode?: string | null;
+  wristbandKey?: string | null;
 };
 
 /** Cómo entrega el tercero sus entradas: el tipo de entrada tiene que admitir esa lectura en la puerta. */
 export type ExternalReadMethod = "QR" | "BARCODE";
 
 export const MAX_IMPORT_TICKETS = 10_000;
+
+/** ¿El evento usa manillas con QR? Si no, la columna de la manilla no se tiene en cuenta. */
+async function usesWristbands(db: Db, eventId: string) {
+  const event = await db.event.findUnique({ where: { id: eventId }, select: { wristbandAccess: true } });
+  return event?.wristbandAccess ?? false;
+}
 
 /** ¿El evento es de control? Ahí cada fila trae su código, no se cobra nada y el cupo sale de lo importado. */
 async function isControlEvent(db: Db, eventId: string) {
@@ -129,6 +138,7 @@ export async function resolveImportRows(db: Db, input: { eventId: string; rows: 
   const now = input.now ?? new Date();
   const sessions = await getImportContext(db, input.eventId);
   const control = await isControlEvent(db, input.eventId);
+  const wristbands = await usesWristbands(db, input.eventId);
   const resolved: ResolvedImportRow[] = [];
   const errors: ImportIssue[] = [];
   const warnings: ImportIssue[] = [];
@@ -171,6 +181,11 @@ export async function resolveImportRows(db: Db, input: { eventId: string; rows: 
         fail(`"${type.name}" no se lee con ${method === "QR" ? "QR" : "código de barras"} en la puerta: actívalo en su precio (Más opciones → Lectura en puerta).`);
         continue;
       }
+    }
+
+    if (wristbands && row.wristbandKey && peopleIn(type) > 1) {
+      fail(`"${type.name}" es una mesa de ${peopleIn(type)} personas y la fila trae una sola manilla: vincúlalas una por una en Boletería.`);
+      continue;
     }
 
     let seatId: string | null = null;
@@ -242,12 +257,14 @@ export async function resolveImportRows(db: Db, input: { eventId: string; rows: 
       people: peopleIn(type),
       externalCode: row.externalCode ?? null,
       externalKey: row.externalKey ?? null,
+      ...(wristbands && row.wristbandKey ? { wristbandCode: row.wristbandCode, wristbandKey: row.wristbandKey } : {}),
     };
     if (pendingSeat) errors.push({ line: row.line, message: pendingSeat, kind: "seat", pendingRow: resolvedRow });
     else resolved.push(resolvedRow);
   }
 
-  errors.push(...(await checkExternalCodes(db, resolved)));
+  const ready = [...resolved, ...errors.flatMap((e) => (e.kind === "seat" && e.pendingRow ? [e.pendingRow as ResolvedImportRow] : []))];
+  errors.push(...(await checkExternalCodes(db, resolved)), ...(await checkWristbands(db, input.eventId, ready)));
   const clashing = new Set(errors.map((e) => e.line));
   const available = await checkAvailability(
     db,
@@ -258,7 +275,8 @@ export async function resolveImportRows(db: Db, input: { eventId: string; rows: 
   );
   errors.push(...available.issues);
 
-  // Aviso (no impide importar): ese carnet ya tiene entradas en el evento.
+  // Aviso (no impide importar): ese carnet ya tiene entradas en el evento. En un evento de control, solo si ya tiene un
+  // acceso en la misma función: cargar el día 2 de una acreditación de dos días no es un error.
   const documents = [...new Set(available.rows.flatMap((r) => (r.document ? [r.document] : [])))];
   if (documents.length > 0) {
     const existing = await db.order.findMany({
@@ -267,12 +285,19 @@ export async function resolveImportRows(db: Db, input: { eventId: string; rows: 
         status: { in: ["PAID", "PARTIALLY_REFUNDED"] },
         items: { some: { ticketType: { session: { eventId: input.eventId } } } },
       },
-      select: { buyerDocument: true, code: true },
+      select: { buyerDocument: true, code: true, items: { select: { ticketType: { select: { sessionId: true } } } } },
     });
-    const byDocument = new Map(existing.map((o) => [o.buyerDocument!, o.code]));
     for (const row of available.rows) {
-      const code = row.document && byDocument.get(row.document);
-      if (code) warnings.push({ line: row.line, message: `El carnet ${row.document} ya tiene entradas en este evento (orden ${code}).` });
+      const order = existing.find(
+        (o) => o.buyerDocument === row.document && (!control || o.items.some((i) => i.ticketType.sessionId === row.sessionId)),
+      );
+      if (!order) continue;
+      warnings.push({
+        line: row.line,
+        message: control
+          ? `El carnet ${row.document} ya tiene un acceso en esta función (orden ${order.code}).`
+          : `El carnet ${row.document} ya tiene entradas en este evento (orden ${order.code}).`,
+      });
     }
   }
 
@@ -301,6 +326,32 @@ async function checkExternalCodes(db: Db, rows: ResolvedImportRow[]): Promise<Im
     const order = loadedIn.get(`${row.sessionId}:${row.externalKey}`);
     if (order) return [{ line: row.line, message: `El código ${row.externalCode} ya está cargado en esta función (orden ${order}).` }];
     if (ownCodes.has(row.externalKey!)) return [{ line: row.line, message: `El código ${row.externalCode} es igual al de una entrada de iPass: la puerta los confundiría.` }];
+    return [];
+  });
+}
+
+/**
+ * Que la manilla de cada fila no esté ya vinculada en esa función ni tenga el código de una entrada que ya existe (de iPass
+ * o importada). Y al revés: que el código de una entrada nueva no sea el de una manilla ya vinculada.
+ */
+async function checkWristbands(db: Db, eventId: string, rows: ResolvedImportRow[]): Promise<ImportIssue[]> {
+  const keys = [...new Set(rows.flatMap((r) => [r.wristbandKey, r.externalKey].filter((k): k is string => Boolean(k))))];
+  if (keys.length === 0 || !(await usesWristbands(db, eventId))) return [];
+  const sessionIds = [...new Set(rows.map((r) => r.sessionId))];
+  const [linked, tickets] = await Promise.all([
+    db.ticketWristband.findMany({ where: { sessionId: { in: sessionIds }, activeKey: { in: keys } }, select: { sessionId: true, activeKey: true, ticket: { select: { code: true } } } }),
+    db.ticket.findMany({ where: { sessionId: { in: sessionIds }, OR: [{ code: { in: keys } }, { externalKey: { in: keys } }] }, select: { sessionId: true, code: true, externalKey: true } }),
+  ]);
+  const wearer = new Map(linked.map((w) => [`${w.sessionId}:${w.activeKey}`, w.ticket.code]));
+  const codes = new Set(tickets.flatMap((t) => [`${t.sessionId}:${t.code}`, ...(t.externalKey ? [`${t.sessionId}:${t.externalKey}`] : [])]));
+  return rows.flatMap((row) => {
+    const issue = (message: string) => [{ line: row.line, message }];
+    if (row.wristbandKey) {
+      const other = wearer.get(`${row.sessionId}:${row.wristbandKey}`);
+      if (other) return issue(`La manilla ${row.wristbandCode} ya está vinculada a la entrada ${other} en esta función.`);
+      if (codes.has(`${row.sessionId}:${row.wristbandKey}`)) return issue(`La manilla ${row.wristbandCode} tiene el mismo código que una entrada de esta función.`);
+    }
+    if (row.externalKey && wearer.has(`${row.sessionId}:${row.externalKey}`)) return issue(`El código ${row.externalCode} es el de una manilla ya vinculada en esta función.`);
     return [];
   });
 }
@@ -415,6 +466,10 @@ export async function confirmImport(input: { batchId: string; staffId: string; o
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002" && String(error.meta?.target ?? "").includes("externalKey")) {
       throw new DomainError("INVALID_ITEMS", "Un código del archivo se cargó en otra importación mientras tanto: vuelve a subir el archivo.");
     }
+    // O se vinculó una de sus manillas a otra entrada (en el mostrador o con otro archivo).
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002" && JSON.stringify(error.meta ?? {}).includes("activeKey")) {
+      throw new DomainError("INVALID_ITEMS", "Una manilla del archivo se vinculó a otra entrada mientras tanto: vuelve a subir el archivo.");
+    }
     throw error;
   }
 }
@@ -464,6 +519,29 @@ async function confirmImportTx(input: { batchId: string; staffId: string; overCa
         const shown = check.issues.slice(0, 3).map((i) => `fila ${i.line}: ${i.message}`);
         throw new DomainError("SOLD_OUT", `Desde la vista previa cambió lo disponible (${shown.join(" ")}). Vuelve a subir el archivo.`);
       }
+
+      // Si se quitó «Manillas con QR» desde la vista previa, las manillas del archivo no se vinculan.
+      const wristbands = await usesWristbands(tx, batch.eventId);
+      const linkWristbands = async (lines: { row: ResolvedImportRow; orderId: string }[]) => {
+        const own = new Map(lines.filter(({ row }) => wristbands && row.wristbandKey).map(({ row, orderId }) => [orderId, row]));
+        if (own.size === 0) return;
+        const tickets = await tx.ticket.findMany({ where: { orderId: { in: [...own.keys()] } }, select: { id: true, orderId: true } });
+        await tx.ticketWristband.createMany({
+          data: tickets.map((t) => {
+            const row = own.get(t.orderId)!;
+            return {
+              sessionId: row.sessionId,
+              ticketId: t.id,
+              code: row.wristbandCode!.slice(0, 200),
+              key: row.wristbandKey!,
+              activeKey: row.wristbandKey!,
+              source: "IMPORT",
+              linkedAt: now,
+              linkedById: input.staffId,
+            };
+          }),
+        });
+      };
 
       const byId = new Map(types.map((t) => [t.id, t]));
       const orderData = (row: ResolvedImportRow, code = randomCode()) => {
@@ -523,6 +601,7 @@ async function confirmImportTx(input: { batchId: string; staffId: string; overCa
             externalKey: row.externalKey ?? null,
           })),
         });
+        await linkWristbands(lines);
       }
 
       for (const row of rows.filter((r) => !plain(r))) {
@@ -543,6 +622,7 @@ async function confirmImportTx(input: { batchId: string; staffId: string; overCa
         if (row.externalKey) {
           await tx.ticket.updateMany({ where: { orderId: order.id }, data: { externalCode: row.externalCode, externalKey: row.externalKey } });
         }
+        await linkWristbands([{ row, orderId: order.id }]);
       }
       const ticketCount = rows.reduce((sum, r) => sum + r.people, 0);
       if (control) await syncControlCapacity(tx, typeIds);
@@ -589,6 +669,11 @@ export async function undoImport(input: { batchId: string; staffId: string; now?
       where: { order: { importBatchId: batch.id }, status: "VALID" },
       // La clave del código externo se libera: el archivo corregido se puede volver a cargar.
       data: { status: "CANCELLED", cancelledAt: now, externalKey: null },
+    });
+    // Sus manillas también quedan libres para el archivo corregido.
+    await tx.ticketWristband.updateMany({
+      where: { activeKey: { not: null }, ticket: { order: { importBatchId: batch.id }, status: "CANCELLED" } },
+      data: { activeKey: null, revokedAt: now, revokedById: input.staffId, revokeReason: "Se deshizo la importación" },
     });
     const used = await tx.ticket.count({ where: { order: { importBatchId: batch.id }, status: "USED" } });
     await tx.order.updateMany({

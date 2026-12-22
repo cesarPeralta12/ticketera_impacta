@@ -14,14 +14,18 @@ export const CONTROL_COLUMNS = [
   { header: "Correo", note: "Opcional. Solo queda en el reporte: iPass no le envía nada." },
   { header: "Función", note: "Si el evento tiene una sola función, déjala vacía. Si tiene varias, elígela de la lista." },
   { header: "Butaca", note: "Solo si el tipo de acceso es de una sección numerada (ej. F-12). Si no, vacía." },
+  { header: "Código de manilla", note: "Opcional. El código del QR impreso en la manilla de esa persona: queda vinculada al cargar el archivo. Vacía: se vincula después en Boletería." },
 ] as const;
+/** Solo la llevan los eventos con «Manillas con QR». */
+const WRISTBAND_HEADER = "Código de manilla";
 
 /**
  * Plantilla completa para importar los accesos de un evento de control: la hoja para llenar (con listas desplegables y
  * el código en formato texto), las instrucciones paso a paso, los tipos de acceso con cómo se leen, las puertas con sus
  * porteros, un ejemplo y las listas. Se sube en «Importar accesos» (el asistente reconoce estas columnas solo).
  */
-export async function controlTemplate(event: { id: string; title: string }, context: Context): Promise<Uint8Array> {
+export async function controlTemplate(event: { id: string; title: string; wristbandAccess: boolean }, context: Context): Promise<Uint8Array> {
+  const columns = CONTROL_COLUMNS.filter((c) => c.header !== WRISTBAND_HEADER || event.wristbandAccess);
   const sessions = context.filter((s) => !s.cancelled);
   const typeNames = [...new Set(sessions.flatMap((s) => s.ticketTypes.filter((t) => t.qrMode === "STATIC").map((t) => t.name)))];
   const [assignments, loaded, gates] = await Promise.all([
@@ -43,10 +47,10 @@ export async function controlTemplate(event: { id: string; title: string }, cont
   const accesses: XlsxSheet = {
     name: "Accesos",
     header: true,
-    rows: [CONTROL_COLUMNS.map((c) => c.header)],
-    widths: [26, 24, 34, 14, 30, 44, 12],
-    // Código y carnet como texto: un código 000123 o de 16 dígitos no se convierte en número ni pierde ceros.
-    textColumns: [0, 3],
+    rows: [columns.map((c) => c.header)],
+    widths: [26, 24, 34, 14, 30, 44, 12, 26],
+    // Código, carnet y manilla como texto: un código 000123 o de 16 dígitos no se convierte en número ni pierde ceros.
+    textColumns: [0, 3, ...(event.wristbandAccess ? [7] : [])],
     lists: [
       ...(typeNames.length > 0
         ? [{ range: `${col("Tipo de acceso*")}2:${col("Tipo de acceso*")}${last}`, source: `Listas!$B$2:$B$${typeNames.length + 1}`, prompt: "Elige el tipo de acceso de la lista." }]
@@ -69,6 +73,9 @@ export async function controlTemplate(event: { id: string; title: string }, cont
     ["4. «Nombre» es obligatorio; «Carnet» y «Correo» son opcionales (iPass no le envía correos a nadie en un evento de control)."],
     [sessions.length > 1 ? "5. «Función»: elígela en la lista (este evento tiene varias funciones)." : "5. «Función»: el evento tiene una sola función, déjala vacía."],
     ["6. «Butaca»: solo para tipos de una sección numerada (ej. F-12). En las demás, vacía."],
+    ...(event.wristbandAccess
+      ? [["   «Código de manilla»: si ya sabes qué manilla lleva cada persona, pon el código de su QR. La manilla abre las zonas internas; el código de acceso, la puerta principal."]]
+      : []),
     [`7. Hasta ${MAX_IMPORT_ROWS.toLocaleString("es-BO")} filas por archivo. Si son más, divídelo en varios archivos.`],
     [],
     ["Cómo subirla"],
@@ -121,14 +128,14 @@ export async function controlTemplate(event: { id: string; title: string }, cont
     name: "Ejemplo",
     header: true,
     rows: [
-      CONTROL_COLUMNS.map((c) => c.header),
-      ["ACR-0001", sampleType, "Ana Pérez", "4455667", "ana@correo.com", sampleSession, ""],
+      columns.map((c) => c.header),
+      ["ACR-0001", sampleType, "Ana Pérez", "4455667", "ana@correo.com", sampleSession, "", ...(event.wristbandAccess ? ["MN-0001"] : [])],
       ["ACR-0002", typeNames[1] ?? sampleType, "Luis Rojas", "", "", sampleSession, ""],
       ["7790001234567", sampleType, "Marta Quispe", "7788990", "", sampleSession, ""],
       [],
       ["Así se ve un archivo lleno. Esta hoja no se importa: llena la hoja «Accesos»."],
     ],
-    widths: [26, 24, 34, 14, 30, 44, 12],
+    widths: [26, 24, 34, 14, 30, 44, 12, 26],
   };
 
   const lists: string[][] = [["Funciones", "Tipos de acceso"]];
@@ -141,8 +148,8 @@ export async function controlTemplate(event: { id: string; title: string }, cont
   const listSheet: XlsxSheet = { name: "Listas", header: true, rows: lists, widths: [50, 30] };
 
   // Columnas explicadas, al final de las instrucciones.
-  steps.push([], ["Qué va en cada columna"], ...CONTROL_COLUMNS.map((c) => [`${c.header}: ${c.note}`]));
-  instructions.boldRows!.push(steps.length - CONTROL_COLUMNS.length - 1);
+  steps.push([], ["Qué va en cada columna"], ...columns.map((c) => [`${c.header}: ${c.note}`]));
+  instructions.boldRows!.push(steps.length - columns.length - 1);
 
   // «Accesos» va primero: es la que lee el asistente al subir el archivo.
   return xlsx([accesses, instructions, types, porters, example, listSheet]);

@@ -21,6 +21,7 @@ export * from "./locale";
 export * from "./money";
 export * from "./net";
 export * from "./nfc-uid";
+export * from "./qr-wristbands";
 export * from "./nightlife";
 export * from "./phases";
 export * from "./pricing";
