@@ -9,16 +9,19 @@ import { EventReport } from "@/components/event-report";
 import { PrintButton } from "@/components/print-button";
 import { MODE_LABEL } from "@/lib/labels";
 import { ROLES, requireStaff, visibleEvent } from "@/lib/session";
+import { ClientControlView } from "./control-view";
 
 export const metadata: Metadata = { title: "Mi evento" };
 
-type Props = { params: Promise<{ eventId: string }> };
+type Props = { params: Promise<{ eventId: string }>; searchParams: Promise<{ funcion?: string; estado?: string }> };
 
-export default async function ClientEventPage({ params }: Props) {
+export default async function ClientEventPage({ params, searchParams }: Props) {
   await connection();
   const staff = await requireStaff(ROLES.client);
   const event = await visibleEvent(staff, (await params).eventId);
   if (!event) notFound();
+  // Evento de control: no hay ventas que mostrar, sino quién entra y qué se rechaza.
+  if (event.mode === "CONTROL") return <ClientControlView event={event} {...await searchParams} />;
   const report = (await getEventReport(event.id))!;
   const tz = report.sessions[0]?.venue.timezone ?? DEFAULT_TIMEZONE;
 

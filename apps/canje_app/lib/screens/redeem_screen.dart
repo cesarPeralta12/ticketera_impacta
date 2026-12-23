@@ -16,9 +16,10 @@ import '../ui/widgets.dart';
 import '../validator.dart' show extractTicketCode;
 import 'scan_widgets.dart';
 
-/// Canje: se lee la entrada (QR, código de barras o a mano), se muestran sus datos y se acerca la tarjeta o manilla NFC.
-/// La app lee el número de serie de la tarjeta y lo vincula a la entrada en el servidor. No se escribe nada en la tarjeta,
-/// así que no hay nada que se pueda editar: la puerta reconoce la tarjeta por ese número.
+/// Canje: se lee la entrada (QR, código de barras o a mano), se muestran sus datos y se le vincula lo que se entrega:
+/// - una manilla con QR impreso (eventos con «Manillas con QR»): se lee su QR con la misma cámara;
+/// - una tarjeta o manilla NFC: se acerca al teléfono y se guarda su número de serie. No se escribe nada en la tarjeta, así
+///   que no hay nada que se pueda editar: la puerta la reconoce por ese número.
 class RedeemScreen extends StatefulWidget {
   const RedeemScreen({super.key, required this.service, required this.meta, required this.assignment});
 
@@ -30,7 +31,7 @@ class RedeemScreen extends StatefulWidget {
   State<RedeemScreen> createState() => _RedeemScreenState();
 }
 
-enum _Step { scan, review, waiting, working, done, failed }
+enum _Step { scan, review, wristband, waiting, working, done, failed }
 
 class _RedeemScreenState extends State<RedeemScreen> {
   final MobileScannerController _camera = MobileScannerController(
@@ -41,8 +42,17 @@ class _RedeemScreenState extends State<RedeemScreen> {
   );
 
   _Step _step = _Step.scan;
-  TicketRow? _ticket;
+  RedeemTicket? _ticket;
   CardFingerprint? _linked;
+
+  /// Lo que se leyó de la entrada: si la cámara la sigue viendo al pedir la manilla, no cuenta como manilla.
+  String? _entryRaw;
+
+  /// Código de la manilla que se acaba de vincular.
+  String? _linkedWristband;
+
+  /// Qué se estaba vinculando (para el texto y el botón de reintentar): la manilla con QR o la tarjeta NFC.
+  bool _withWristband = false;
   bool _looking = false;
   String? _scanError;
   String? _failure;
@@ -57,7 +67,13 @@ class _RedeemScreenState extends State<RedeemScreen> {
   String get _sessionId => widget.meta.sessionId;
 
   /// La entrada ya tiene una tarjeta vinculada: se pregunta si es una reposición.
-  bool get _hasCard => _ticket?.nfcUid != null;
+  bool get _hasCard => _ticket?.currentUid != null;
+
+  /// La entrada ya tiene una manilla con QR vinculada: cambiarla es una reposición.
+  bool get _hasWristband => _ticket?.currentWristband != null;
+
+  /// Pasos en los que la cámara lee.
+  bool get _reading => _step == _Step.scan || _step == _Step.wristband;
 
   @override
   void dispose() {
@@ -71,7 +87,7 @@ class _RedeemScreenState extends State<RedeemScreen> {
 
   /// El marco sigue al código que ve la cámara: se ubica con sus esquinas y, si deja de verse un momento, vuelve al centro.
   void _track(BarcodeCapture capture) {
-    if (_step != _Step.scan) return;
+    if (!_reading) return;
     final screen = MediaQuery.sizeOf(context);
     final image = uprightImageSize(capture.size, screen);
     Rect? best;
@@ -94,6 +110,7 @@ class _RedeemScreenState extends State<RedeemScreen> {
   }
 
   Future<void> _read(String raw) async {
+    if (_step == _Step.wristband) return _readWristband(raw);
     if (_step != _Step.scan || _looking) return;
     final now = DateTime.now();
     if (raw == _lastRaw && now.difference(_lastAt) < const Duration(seconds: 3)) return;
@@ -102,15 +119,9 @@ class _RedeemScreenState extends State<RedeemScreen> {
     _looking = true;
     try {
       final feedback = AppServices.of(context).feedback;
-      final db = widget.service.db;
-      final code = extractTicketCode(raw);
-      var ticket = code == null ? null : await db.find(_sessionId, code);
-      if (ticket == null && widget.meta.codeRules.isNotEmpty) {
-        ticket = await db.findByExternalKey(_sessionId, externalKeyCandidates(raw, widget.meta.codeRules));
-      }
+      final (ticket, problem) = await _find(raw);
       if (!mounted) return;
-      final problem = _problemWith(ticket);
-      if (problem != null) {
+      if (ticket == null) {
         feedback.fail();
         setState(() => _scanError = problem);
         return;
@@ -118,13 +129,88 @@ class _RedeemScreenState extends State<RedeemScreen> {
       feedback.detected();
       setState(() {
         _ticket = ticket;
+        _entryRaw = raw;
         _linked = null;
+        _linkedWristband = null;
         _scanError = null;
         _step = _Step.review;
       });
     } finally {
       _looking = false;
     }
+  }
+
+  /// La entrada leída, o el motivo por el que no se puede canjear.
+  ///
+  /// Con «Manillas con QR» decide el servidor (vincular necesita internet de todos modos). Sin ellas, como siempre: la lista
+  /// de este teléfono; y si ahí no está completa (recién vendida o de otra puerta), se le pregunta al servidor.
+  Future<(RedeemTicket?, String?)> _find(String raw) async {
+    String? local;
+    if (!widget.assignment.wristbands) {
+      final db = widget.service.db;
+      final code = extractTicketCode(raw);
+      var row = code == null ? null : await db.find(_sessionId, code);
+      if (row == null && widget.meta.codeRules.isNotEmpty) {
+        row = await db.findByExternalKey(_sessionId, externalKeyCandidates(raw, widget.meta.codeRules));
+      }
+      local = _problemWith(row);
+      if (row != null && row.mine) return local == null ? (RedeemTicket.fromRow(row), null) : (null, local);
+    }
+    try {
+      if (mounted) setState(() => _scanError = 'Buscando la entrada…');
+      return (await widget.service.findForRedeem(_sessionId, raw), null);
+    } on ApiException catch (e) {
+      if (e.offline) return (null, local ?? 'Se necesita internet para canjear. Conéctate e inténtalo otra vez.');
+      return (null, e.message);
+    }
+  }
+
+  /// Se leyó el QR de la manilla (o se escribió su código): se vincula a la entrada que se está canjeando.
+  Future<void> _readWristband(String raw) async {
+    final ticket = _ticket;
+    if (ticket == null || _looking) return;
+    if (raw == _entryRaw || extractTicketCode(raw) == ticket.code) {
+      if (_scanError == null) setState(() => _scanError = 'Esa es la entrada. Ahora lee el QR de la manilla.');
+      return;
+    }
+    _looking = true;
+    final feedback = AppServices.of(context).feedback;
+    feedback.detected();
+    setState(() {
+      _scanError = null;
+      _failure = null;
+      _withWristband = true;
+      _step = _Step.working;
+    });
+    try {
+      final linked = await widget.service.linkWristband(sessionId: _sessionId, code: ticket.code, wristband: raw, replace: _hasWristband);
+      if (!mounted) return;
+      feedback.done();
+      setState(() {
+        _linkedWristband = linked;
+        _step = _Step.done;
+      });
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      _fail(switch (e.code) {
+        _ when e.offline => 'Se necesita internet para vincular la manilla. Conéctate e inténtalo otra vez.',
+        'IN_USE' => 'Esta manilla ya está vinculada a otra entrada${e.detail == null ? '' : ' (${_code(e.detail!)})'}. Usa otra.',
+        _ => e.message,
+      });
+    } finally {
+      _looking = false;
+    }
+  }
+
+  /// Pide el QR de la manilla con la cámara.
+  void _askWristband() {
+    setState(() {
+      _nfcProblem = null;
+      _failure = null;
+      _scanError = null;
+      _withWristband = true;
+      _step = _Step.wristband;
+    });
   }
 
   /// Motivo por el que la entrada no se puede canjear, o null si sí.
@@ -139,7 +225,7 @@ class _RedeemScreenState extends State<RedeemScreen> {
   }
 
   Future<void> _manual() async {
-    final code = await showManualEntry(context);
+    final code = await showManualEntry(context, wristband: _step == _Step.wristband);
     if (code != null && code.trim().isNotEmpty) {
       _lastRaw = null;
       await _read(code.trim());
@@ -151,7 +237,10 @@ class _RedeemScreenState extends State<RedeemScreen> {
     setState(() {
       _step = _Step.scan;
       _ticket = null;
+      _entryRaw = null;
       _linked = null;
+      _linkedWristband = null;
+      _scanError = null;
       _failure = null;
       _lastRaw = null;
     });
@@ -177,6 +266,7 @@ class _RedeemScreenState extends State<RedeemScreen> {
     setState(() {
       _nfcProblem = null;
       _failure = null;
+      _withWristband = false;
       _step = _Step.waiting;
     });
     try {
@@ -199,7 +289,6 @@ class _RedeemScreenState extends State<RedeemScreen> {
             feedback.done();
             setState(() {
               _linked = fingerprint;
-              _ticket = ticket.copyWith(nfcUid: fingerprint.uid);
               _step = _Step.done;
             });
           } on ApiException catch (e) {
@@ -234,7 +323,7 @@ class _RedeemScreenState extends State<RedeemScreen> {
             },
             errorBuilder: (context, error) => Center(child: Padding(padding: const EdgeInsets.all(30), child: Text('No se pudo usar la cámara (${error.errorCode.name}). Revisa el permiso.', textAlign: TextAlign.center, style: Type.muted))),
           ),
-          if (_step == _Step.scan) ..._scanLayer() else _stepLayer(),
+          if (_reading) ..._scanLayer() else _stepLayer(),
         ],
       ),
     );
@@ -247,10 +336,17 @@ class _RedeemScreenState extends State<RedeemScreen> {
           child: Padding(
             padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
             child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                RoundIconButton(icon: Icons.arrow_back_rounded, tooltip: 'Volver', onTap: () => Navigator.of(context).maybePop()),
+                RoundIconButton(
+                  icon: Icons.arrow_back_rounded,
+                  tooltip: 'Volver',
+                  onTap: () => _step == _Step.wristband ? setState(() => _step = _Step.review) : Navigator.of(context).maybePop(),
+                ),
                 const SizedBox(width: 12),
-                const Expanded(child: Text('Canjear entrada', style: Type.title)),
+                Expanded(
+                  child: Padding(padding: const EdgeInsets.only(top: 10), child: Text(_step == _Step.wristband ? 'Vincular manilla' : 'Canjear entrada', style: Type.title)),
+                ),
               ],
             ),
           ),
@@ -260,7 +356,7 @@ class _RedeemScreenState extends State<RedeemScreen> {
           child: IgnorePointer(
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 28),
-              child: Text(_scanError ?? 'Lee el QR o el código de barras de la entrada', textAlign: TextAlign.center, style: Type.body.copyWith(color: _scanError == null ? Colors.white70 : const Color(0xFFFFC2C8), fontWeight: FontWeight.w600)),
+              child: Text(_scanError ?? (_step == _Step.wristband ? 'Lee el QR de la manilla para ${_ticket?.holder ?? 'esta entrada'}' : 'Lee el QR o el código de barras de la entrada'), textAlign: TextAlign.center, style: Type.body.copyWith(color: _scanError == null ? Colors.white70 : const Color(0xFFFFC2C8), fontWeight: FontWeight.w600)),
             ),
           ),
         ),
@@ -281,7 +377,6 @@ class _RedeemScreenState extends State<RedeemScreen> {
     final waiting = _step == _Step.waiting || _step == _Step.working;
     final ok = _step == _Step.done;
     final color = ok ? Brand.green : (_step == _Step.failed ? Brand.red : Brand.violet);
-    final sectionName = t?.sectionId == null ? null : widget.meta.sections[t!.sectionId];
     return Container(
       color: Brand.ink,
       child: SafeArea(
@@ -304,7 +399,9 @@ class _RedeemScreenState extends State<RedeemScreen> {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      if (waiting)
+                      if (waiting && _withWristband)
+                        SizedBox(height: 120, child: Center(child: SizedBox.square(dimension: 64, child: CircularProgressIndicator(color: color, strokeWidth: 5))))
+                      else if (waiting)
                         SizedBox(height: 240, child: NfcWaiting(color: color))
                       else if (_step != _Step.review)
                         Container(
@@ -316,10 +413,10 @@ class _RedeemScreenState extends State<RedeemScreen> {
                       const SizedBox(height: 16),
                       Text(
                         switch (_step) {
-                          _Step.review => _hasCard ? 'ESTA ENTRADA YA TIENE TARJETA' : 'ENTRADA LISTA PARA CANJEAR',
+                          _Step.review => _hasWristband ? 'ESTA ENTRADA YA TIENE MANILLA' : (_hasCard ? 'ESTA ENTRADA YA TIENE TARJETA' : 'ENTRADA LISTA PARA CANJEAR'),
                           _Step.waiting => 'ACERCA LA TARJETA',
                           _Step.working => 'VINCULANDO…',
-                          _Step.done => 'TARJETA VINCULADA',
+                          _Step.done => _withWristband ? 'MANILLA VINCULADA' : 'TARJETA VINCULADA',
                           _ => 'NO SE PUDO VINCULAR',
                         },
                         textAlign: TextAlign.center,
@@ -334,17 +431,36 @@ class _RedeemScreenState extends State<RedeemScreen> {
                             children: [
                               Text(t.holder ?? 'Sin nombre', style: Type.heading.copyWith(fontSize: 22), maxLines: 2, overflow: TextOverflow.ellipsis),
                               const SizedBox(height: 6),
-                              Text([if (t.type != null) t.type!, if (sectionName != null) sectionName, if (t.seat != null) t.seat!].join(' · '), style: Type.muted),
+                              Text([if (t.type != null) t.type!, if (t.seat != null) t.seat!].join(' · '), style: Type.muted),
                               if (t.document?.isNotEmpty ?? false) Text('Carnet ${t.document}', style: Type.muted),
                               Text('Código ${_code(t.code)}', style: Type.muted),
                             ],
                           ),
                         ),
+                      if (_step == _Step.review && t?.notice != null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 12),
+                          child: Text(t!.notice!, textAlign: TextAlign.center, style: Type.body.copyWith(color: Brand.amber, fontSize: 14)),
+                        ),
+                      if (_step == _Step.review && _hasWristband)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 12),
+                          child: Text(
+                            'Manilla actual: ${t!.currentWristband}. Si la cambias (perdida o dañada), la anterior deja de abrir.',
+                            textAlign: TextAlign.center,
+                            style: Type.body.copyWith(color: Brand.amber, fontSize: 14),
+                          ),
+                        ),
+                      if (_step == _Step.done && _linkedWristband != null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 12),
+                          child: Text('Manilla $_linkedWristband', textAlign: TextAlign.center, style: Type.muted),
+                        ),
                       if (_step == _Step.review && _hasCard)
                         Padding(
                           padding: const EdgeInsets.only(top: 12),
                           child: Text(
-                            'Tarjeta actual: ${formatUid(t!.nfcUid!)}. Si la cambias (perdida o dañada), la anterior deja de abrir la puerta.',
+                            'Tarjeta actual: ${formatUid(t!.currentUid!)}. Si la cambias (perdida o dañada), la anterior deja de abrir la puerta.',
                             textAlign: TextAlign.center,
                             style: Type.body.copyWith(color: Brand.amber, fontSize: 14),
                           ),
@@ -364,8 +480,17 @@ class _RedeemScreenState extends State<RedeemScreen> {
                         Padding(padding: const EdgeInsets.only(top: 12), child: Text(_failure!, textAlign: TextAlign.center, style: Type.body.copyWith(color: const Color(0xFFFFC2C8)))),
                       const SizedBox(height: 24),
                       if (_step == _Step.review) ...[
-                        PrimaryButton(label: _hasCard ? 'CAMBIAR LA TARJETA' : 'ACERCAR TARJETA', icon: Icons.nfc_rounded, onPressed: _startLink),
-                        const SizedBox(height: 12),
+                        if (t!.qrWristbands) ...[
+                          PrimaryButton(label: _hasWristband ? 'CAMBIAR LA MANILLA' : 'LEER LA MANILLA', icon: Icons.qr_code_scanner_rounded, onPressed: _askWristband),
+                          const SizedBox(height: 12),
+                          if (t.nfc) ...[
+                            GhostButton(label: _hasCard ? 'Cambiar la tarjeta NFC' : 'Vincular por NFC', icon: Icons.nfc_rounded, onPressed: _startLink),
+                            const SizedBox(height: 12),
+                          ],
+                        ] else ...[
+                          PrimaryButton(label: _hasCard ? 'CAMBIAR LA TARJETA' : 'ACERCAR TARJETA', icon: Icons.nfc_rounded, onPressed: _startLink),
+                          const SizedBox(height: 12),
+                        ],
                         GhostButton(label: 'Otra entrada', onPressed: _back),
                       ],
                       if (_step == _Step.waiting)
@@ -378,7 +503,7 @@ class _RedeemScreenState extends State<RedeemScreen> {
                         ),
                       if (_step == _Step.done) PrimaryButton(label: 'CANJEAR OTRA', icon: Icons.qr_code_scanner_rounded, onPressed: _back),
                       if (_step == _Step.failed) ...[
-                        PrimaryButton(label: 'REINTENTAR', icon: Icons.refresh_rounded, onPressed: _startLink),
+                        PrimaryButton(label: 'REINTENTAR', icon: Icons.refresh_rounded, onPressed: _withWristband ? _askWristband : _startLink),
                         const SizedBox(height: 12),
                         GhostButton(label: 'Otra entrada', onPressed: _back),
                       ],

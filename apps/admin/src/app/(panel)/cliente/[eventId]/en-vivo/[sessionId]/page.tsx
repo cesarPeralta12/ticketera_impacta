@@ -3,9 +3,10 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { formatDateTime } from "@ticketera/core";
-import { getLiveAccess, prisma } from "@ticketera/db";
+import { getLiveAccess, getZoneOccupancy, prisma } from "@ticketera/db";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { LiveAccessBoard } from "@/components/live-access";
+import { ZoneOccupancy } from "@/components/zone-occupancy";
 import { ROLES, requireStaff, visibleEvent } from "@/lib/session";
 
 export const metadata: Metadata = { title: "Ingreso en vivo" };
@@ -21,7 +22,8 @@ export default async function ClientLiveAccessPage({ params }: Props) {
   if (!event) notFound();
   const owned = await prisma.eventSession.findFirst({ where: { id: sessionId, eventId: event.id }, select: { id: true } });
   if (!owned) notFound();
-  const data = (await getLiveAccess(sessionId))!;
+  const [data, occupancy] = await Promise.all([getLiveAccess(sessionId), getZoneOccupancy(sessionId)]);
+  if (!data || !occupancy) notFound();
 
   return (
     <div className="space-y-6">
@@ -35,6 +37,7 @@ export default async function ClientLiveAccessPage({ params }: Props) {
           {formatDateTime(new Date(data.session.startsAt), data.session.timezone)} · {data.session.venue} · se actualiza cada 5 segundos
         </p>
       </div>
+      <ZoneOccupancy occupancy={occupancy} />
       <LiveAccessBoard data={data} />
     </div>
   );

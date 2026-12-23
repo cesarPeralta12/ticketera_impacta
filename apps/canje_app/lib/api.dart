@@ -36,7 +36,7 @@ class ApiException implements Exception {
 }
 
 /// Versión de la app: viaja en cada petición para que el panel muestre qué versión tiene cada teléfono.
-const appVersion = String.fromEnvironment('APP_VERSION', defaultValue: '0.1.0');
+const appVersion = String.fromEnvironment('APP_VERSION', defaultValue: '0.2.0');
 
 /// Par de tokens: el de acceso es corto; el de renovación lo cambia por uno nuevo (y él mismo se renueva).
 class TokenPair {
@@ -177,6 +177,32 @@ class ApiClient {
       ),
       timeout: const Duration(seconds: 15),
     );
+  }
+
+  /// Qué entrada es la que se leyó y qué se le puede vincular (lo decide el servidor; no cambia nada). Errores con código:
+  /// NOT_FOUND, IS_WRISTBAND (se leyó una manilla), WRONG_SESSION, CANCELLED, USED, NFC_NOT_ENABLED, QR_NOT_VALID, FORBIDDEN.
+  Future<RedeemTicket> findForRedeem({required String sessionId, required String read}) async {
+    final response = await _send(
+      () => _http.post(_uri('/redeem'), headers: _headers, body: jsonEncode({'sessionId': sessionId, 'read': read})),
+      timeout: const Duration(seconds: 15),
+    );
+    final body = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+    return RedeemTicket.fromJson(body['ticket'] as Map<String, dynamic>);
+  }
+
+  /// Vincula el QR de una manilla a una entrada y devuelve el código que quedó. Repetirlo con la misma manilla no hace nada.
+  /// Errores con código: ALREADY_LINKED (la entrada ya tiene manilla), IN_USE (la manilla es de otra entrada), IS_TICKET (se
+  /// leyó una entrada), INVALID_CODE, TICKET_INACTIVE, NOT_ENABLED, FORBIDDEN.
+  Future<String> linkWristband({required String sessionId, required String code, required String wristband, bool replace = false}) async {
+    final response = await _send(
+      () => _http.post(
+        _uri('/wristbands'),
+        headers: _headers,
+        body: jsonEncode({'sessionId': sessionId, 'code': code, 'wristband': wristband, if (replace) 'replace': true}),
+      ),
+      timeout: const Duration(seconds: 15),
+    );
+    return (jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>)['wristband'] as String;
   }
 
   Future<void> changePassword({required String current, required String next}) async {

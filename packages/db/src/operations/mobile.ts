@@ -302,6 +302,8 @@ export async function getDoorAssignments(staff: DoorStaff) {
         /** Si el portero tiene una puerta asignada, solo esa; si no, puede elegir cualquiera. */
         gates: (assigned ? [assigned] : session.venue.accessPoints).map((g) => ({ id: g.id, name: g.name })),
         methods: await sessionMethods(session.id, assigned?.sections.map((s) => s.id), session.event.wristbandAccess),
+        // Manillas con QR (nuevo; solo si el evento las usa): la app de canje ofrece vincular el QR de una manilla.
+        ...(session.event.wristbandAccess ? { wristbands: true } : {}),
       };
     }),
   );

@@ -11,7 +11,7 @@ export const metadata: Metadata = { title: "Mis eventos" };
 /** Eventos del cliente con el espacio abierto ahora, con lo emitido y lo ingresado. */
 async function openEvents(organizationId: string, clientId: string) {
   const events = await prisma.event.findMany({
-    where: { organizationId, clientId, mode: { not: "CONTROL" }, clientAccessEnabled: true, clientAccessUntil: { gt: new Date() } },
+    where: { organizationId, clientId, clientAccessEnabled: true, clientAccessUntil: { gt: new Date() } },
     include: {
       sessions: {
         where: { cancelledAt: null },
@@ -46,7 +46,7 @@ export default async function ClientHomePage() {
         <p className="eyebrow">{staff.client.name}</p>
         <h1 className="text-2xl font-semibold tracking-tight">Mis eventos</h1>
         <p className="text-sm text-[var(--ink-muted)]">
-          Ventas, ingresos y reportes de tus eventos con iPass. El acceso es temporal: iPass lo habilita por evento y
+          Ventas, ingresos en vivo y reportes de tus eventos con iPass. El acceso es temporal: iPass lo habilita por evento y
           se cierra solo después del evento.
         </p>
       </div>
@@ -68,7 +68,7 @@ export default async function ClientHomePage() {
                     {e.sessions.length > 1 && ` (+${e.sessions.length - 1})`}
                   </p>
                   <p className="eyebrow mt-2">
-                    {MODE_LABEL[e.mode]} · {e.issued} {e.mode === "GUEST_LIST" ? "invitados" : "entradas"} · {e.used}{" "}
+                    {MODE_LABEL[e.mode]} · {e.issued} {e.mode === "GUEST_LIST" ? "invitados" : e.mode === "CONTROL" ? "accesos" : "entradas"} · {e.used}{" "}
                     ingresaron
                   </p>
                   {e.clientAccessUntil && first && (

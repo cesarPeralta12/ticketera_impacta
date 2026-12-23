@@ -10,6 +10,7 @@ import { scanTicket } from "../src/operations/access";
 import { getAccessReport } from "../src/operations/access-report";
 import { deleteEventCompletely } from "../src/operations/event-delete";
 import { confirmImport, createImportDraft, undoImport } from "../src/operations/imports";
+import { getLiveAccess } from "../src/operations/live";
 import { getDoorAssignments, getDoorDownload } from "../src/operations/mobile";
 import { linkNfcCard } from "../src/operations/nfc-cards";
 import { canRedeemNfc, canRedeemSession, findTicketForRedeem, redeemSessions } from "../src/operations/nfc-redeem";
@@ -456,6 +457,51 @@ describe("permisos, anuladas y transferencias", () => {
     await prisma.ticket.update({ where: { id: vera.id }, data: { status: "CANCELLED" } });
     expect((await link(vito, "MN-01")).ok).toBe(true);
     expect(await scan("MN-01", "vip")).toMatchObject({ result: "ACCEPTED", ticket: { code: vito.code } });
+  });
+
+  it("app de canje: en un evento de control vincula el portero asignado que tiene el permiso; los demás, no", async () => {
+    const { session, event, vera } = await setup();
+    await prisma.event.update({ where: { id: event.id }, data: { mode: "CONTROL", status: "PUBLISHED" } });
+    const door = async (canRedeemNfc: boolean, assigned: boolean) => {
+      const email = `pq-${randomCode(8).toLowerCase()}@prueba.test`;
+      const user = await prisma.staffUser.create({ data: { email, name: "Portero", passwordHash: "!", memberships: { create: { organizationId: event.organizationId, role: "OPERATOR", canRedeemNfc } } } });
+      if (assigned) await prisma.doorAssignment.create({ data: { userId: user.id, sessionId: session.id } });
+      return { id: user.id, role: "OPERATOR" as const, organizationId: event.organizationId, name: "Portero", email };
+    };
+    const [ready, noPermission, notAssigned] = [await door(true, true), await door(false, true), await door(true, false)];
+    // La app se entera de que el evento usa manillas con QR por la lista de funciones.
+    expect(await getDoorAssignments(ready)).toMatchObject([{ sessionId: session.id, wristbands: true }]);
+    expect(await findTicketForRedeem(ready, session.id, vera.code)).toMatchObject({ ok: true, ticket: { holder: "Vera", qrWristbands: true, currentWristband: null } });
+    for (const staff of [noPermission, notAssigned]) {
+      expect(await findTicketForRedeem(staff, session.id, vera.code)).toEqual({ ok: false, reason: "FORBIDDEN" });
+      expect(await linkWristband(staff, { sessionId: session.id, code: vera.code, wristband: "MN-01" })).toEqual({ ok: false, reason: "FORBIDDEN" });
+    }
+    expect(await linkWristband(ready, { sessionId: session.id, code: vera.code, wristband: "MN-01" })).toMatchObject({ ok: true, wristband: "MN-01" });
+    await prisma.event.update({ where: { id: event.id }, data: { wristbandAccess: false } });
+    expect((await getDoorAssignments(ready))[0]).not.toHaveProperty("wristbands");
+  });
+
+  it("ingreso en vivo: qué hizo cada portero y las últimas lecturas, aceptadas y rechazadas", async () => {
+    const { session, staff, gates, vera, ana, link, scan } = await setup();
+    const idle = await prisma.staffUser.create({ data: { email: `iv-${randomCode(8).toLowerCase()}@prueba.test`, name: "Aún no empezó", passwordHash: "!" } });
+    await prisma.doorAssignment.create({ data: { userId: idle.id, sessionId: session.id, accessPointId: gates.vip.id } });
+    await link(vera, "MN-01");
+    await scan(vera.code, "principal");
+    await scan("MN-01", "vip");
+    await scan(ana.code, "vip");
+    await scan("NO-EXISTE-1", "principal");
+    const live = (await getLiveAccess(session.id))!;
+    expect(live.operators).toEqual([
+      { id: idle.id, name: "Aún no empezó", gate: "Acceso VIP", assigned: true, entered: 0, moves: 0, rejected: 0, lastAt: null },
+      { id: staff.id, name: "Mostrador", gate: null, assigned: false, entered: 1, moves: 1, rejected: 2, lastAt: expect.any(String) },
+    ]);
+    expect(live.recent.map((r) => [r.holder, r.result, r.movement, r.wristband, r.gate])).toEqual([
+      [null, "INVALID", null, false, "Puerta principal"],
+      ["Ana", "WRONG_GATE", null, false, "Acceso VIP"],
+      ["Vera", "ACCEPTED", "ZONE_CHANGE", true, "Acceso VIP"],
+      ["Vera", "ACCEPTED", "ENTRY", false, "Puerta principal"],
+    ]);
+    expect(live.rejected.map((r) => r.result)).toEqual(["INVALID", "WRONG_GATE"]);
   });
 
   it("borrar el evento también borra sus manillas y sus lecturas", async () => {

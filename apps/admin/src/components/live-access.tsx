@@ -3,8 +3,8 @@
 import { useMemo, useState } from "react";
 import { CANVAS_HEIGHT, CANVAS_WIDTH, formatCode } from "@ticketera/core";
 import { MapDecor } from "./map-decor";
-import type { LiveAccess, LiveScan, LiveTicket } from "@ticketera/db";
-import { SCAN_LABEL } from "@/lib/labels";
+import type { LiveAccess, LiveRead, LiveScan, LiveTicket } from "@ticketera/db";
+import { MOVEMENT_LABEL, SCAN_LABEL } from "@/lib/labels";
 
 // Los mismos nombres que el resto del panel (incluye fuera de horario, impresa sin vender y salida sin entrar).
 const RESULT_LABEL: Record<string, string> = SCAN_LABEL;
@@ -15,6 +15,12 @@ const METHOD_LABEL: Record<string, string> = { QR: "QR", BARCODE: "Código de ba
 function methodText(scan: Pick<LiveScan, "method" | "wristband">) {
   const method = scan.method ? (METHOD_LABEL[scan.method] ?? scan.method) : "—";
   return scan.wristband ? `${method} de la manilla` : method;
+}
+
+/** Qué pasó en la lectura: el motivo del rechazo o, si se aceptó, si entró, salió o cambió de zona. */
+function outcomeText(scan: Pick<LiveScan, "result" | "movement">) {
+  if (scan.result !== "ACCEPTED") return RESULT_LABEL[scan.result] ?? scan.result;
+  return MOVEMENT_LABEL[(scan.movement ?? "ENTRY") as keyof typeof MOVEMENT_LABEL] ?? "Ingreso";
 }
 
 const FREE = "#e6e4dc";
@@ -176,18 +182,61 @@ export function LiveAccessBoard({ data }: { data: NonNullable<LiveAccess> }) {
         </aside>
       )}
 
-      {/* Rechazos */}
+      {/* Porteros: qué hizo cada uno */}
       <section className="card">
-        <h2 className="eyebrow border-b border-[var(--border)] px-5 py-3">Intentos rechazados (últimos {data.rejected.length})</h2>
-        {data.rejected.length === 0 ? (
-          <p className="px-5 py-4 text-sm text-[var(--ink-muted)]">Todavía no hubo rechazos.</p>
+        <h2 className="eyebrow border-b border-[var(--border)] px-5 py-3">Porteros</h2>
+        {data.operators.length === 0 ? (
+          <p className="px-5 py-4 text-sm text-[var(--ink-muted)]">Todavía no hay porteros asignados ni lecturas.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="eyebrow border-b border-[var(--border)]">
+                <tr>
+                  <th className="px-5 py-2 font-normal">Portero</th>
+                  <th className="px-3 py-2 font-normal">Puerta asignada</th>
+                  <th className="px-3 py-2 text-right font-normal">Ingresos</th>
+                  <th className="px-3 py-2 text-right font-normal">Salidas y zonas</th>
+                  <th className="px-3 py-2 text-right font-normal">Rechazos</th>
+                  <th className="px-5 py-2 text-right font-normal">Última lectura</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--border)]">
+                {data.operators.map((o) => (
+                  <tr key={o.id}>
+                    <td className="px-5 py-2 font-medium">{o.name}</td>
+                    <td className="px-3 py-2 text-[var(--ink-muted)]">{o.gate ?? (o.assigned ? "Todas" : "Sin asignar")}</td>
+                    <td className="px-3 py-2 text-right tabular-nums">{o.entered}</td>
+                    <td className="px-3 py-2 text-right tabular-nums">{o.moves}</td>
+                    <td className="px-3 py-2 text-right tabular-nums">{o.rejected}</td>
+                    <td className="px-5 py-2 text-right font-mono text-xs">{o.lastAt ? time(o.lastAt, tz) : "Sin lecturas"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <ReadsTable title="Últimas lecturas (aceptadas y rechazadas)" empty="Todavía no se leyó ninguna entrada." reads={data.recent} tz={tz} onSelect={setSelectedId} />
+      <ReadsTable title={`Intentos rechazados (últimos ${data.rejected.length})`} empty="Todavía no hubo rechazos." reads={data.rejected} tz={tz} onSelect={setSelectedId} />
+    </div>
+  );
+}
+
+/** Lecturas de la puerta, de la más nueva a la más vieja. Tocar una abre el detalle de su entrada. */
+function ReadsTable({ title, empty, reads, tz, onSelect }: { title: string; empty: string; reads: LiveRead[]; tz: string; onSelect: (id: string) => void }) {
+  return (
+      <section className="card">
+        <h2 className="eyebrow border-b border-[var(--border)] px-5 py-3">{title}</h2>
+        {reads.length === 0 ? (
+          <p className="px-5 py-4 text-sm text-[var(--ink-muted)]">{empty}</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead className="eyebrow border-b border-[var(--border)]">
                 <tr>
                   <th className="px-5 py-2 font-normal">Hora</th>
-                  <th className="px-3 py-2 font-normal">Motivo</th>
+                  <th className="px-3 py-2 font-normal">Resultado</th>
                   <th className="px-3 py-2 font-normal">Entrada</th>
                   <th className="px-3 py-2 font-normal">Puerta</th>
                   <th className="px-3 py-2 font-normal">Portero</th>
@@ -195,11 +244,11 @@ export function LiveAccessBoard({ data }: { data: NonNullable<LiveAccess> }) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border)]">
-                {data.rejected.map((r, i) => (
-                  <tr key={i} className={r.ticketId ? "cursor-pointer" : ""} onClick={() => r.ticketId && setSelectedId(r.ticketId)}>
+                {reads.map((r, i) => (
+                  <tr key={i} className={r.ticketId ? "cursor-pointer" : ""} onClick={() => r.ticketId && onSelect(r.ticketId)}>
                     <td className="px-5 py-2 font-mono text-xs">{time(r.at, tz)}</td>
                     <td className="px-3 py-2">
-                      <span className="badge bg-[var(--danger-soft)] text-[var(--danger)]">{RESULT_LABEL[r.result] ?? r.result}</span>
+                      <span className={`badge ${r.result === "ACCEPTED" ? "bg-[var(--success-soft)] text-[var(--success)]" : "bg-[var(--danger-soft)] text-[var(--danger)]"}`}>{outcomeText(r)}</span>
                     </td>
                     <td className="px-3 py-2">
                       {r.holder && <span className="block font-medium">{r.holder}</span>}
@@ -215,7 +264,6 @@ export function LiveAccessBoard({ data }: { data: NonNullable<LiveAccess> }) {
           </div>
         )}
       </section>
-    </div>
   );
 }
 

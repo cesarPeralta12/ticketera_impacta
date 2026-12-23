@@ -19,9 +19,12 @@ los eventos que no la usan nada cambia. Sirve en eventos con venta y en [eventos
    interna).
 4. **Revisar**: el Resumen del evento muestra por función qué lee cada puerta, qué tipos abren cada zona, cuántas manillas
    hay vinculadas y qué falta configurar.
-5. **Vincular**, de dos formas:
+5. **Vincular**, de tres formas:
    - **Una por una**: «Vincular manillas» (en el evento o en Boletería). Primero la entrada, después la manilla; con lector
      USB, cámara o escribiendo el código.
+   - **Con la app iPass Canje (0.2.0 o posterior)**: «Canjear entrada», leer el QR de la entrada, «Leer la manilla» y leer el
+     QR de la manilla. Necesita internet, el evento activo, la cuenta asignada a la función como portero y, en su ficha de
+     Usuarios, el permiso «Puede vincular tarjetas y manillas a las entradas».
    - **Desde el Excel**: en «Importar», la columna «Código de manilla». Se revisa antes de cargar: manilla repetida, ya
      vinculada o con el mismo código que una entrada.
 6. **Cambiar o dar de baja** (se perdió o se dañó): leer otra vez la entrada en «Vincular manillas» → «Cambiar la manilla»,
@@ -76,6 +79,20 @@ se leyó y el servidor decide.
 
 **Límite conocido, solo sin internet:** en una zona sin puerta de salida, un teléfono sin conexión rechaza («Ya usada») la
 segunda pasada de la misma manilla hasta que sincroniza. Con internet casi no se nota: la app sincroniza sola cada 15 segundos.
+
+## App de canje
+
+La función que usa manillas llega con `wristbands: true` en la lista de funciones de la app. Con eso, la app pregunta al
+servidor por cada entrada leída y después vincula:
+
+- `POST /api/v1/redeem` `{ sessionId, read }` → `{ ticket: { code, holder, document, type, seat, qrWristbands, currentWristband,
+  nfc, currentUid, notice } }`. No cambia nada.
+- `POST /api/v1/wristbands` `{ sessionId, code, wristband, replace? }` → `{ ok, code, wristband, replaced }`. Repetirlo con la
+  misma manilla no hace nada. `replace` cambia la que ya tenía.
+- Los errores llegan como `{ error, code, detail? }`: `error` es el texto para mostrar y `code`, el motivo (`IN_USE`,
+  `ALREADY_LINKED`, `IS_TICKET`, `INVALID_CODE`, `NOT_ENABLED`, `FORBIDDEN`…).
+
+El canje por NFC (`POST /api/v1/nfc-cards`) sigue igual, y una entrada puede tener las dos cosas.
 
 ## Datos
 

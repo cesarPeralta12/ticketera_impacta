@@ -11,8 +11,13 @@ type ChecklistEvent = {
   minAge: number | null;
   /** Evento de control: a quién le llega el reporte de accesos. */
   accessReportEmails?: string[];
+  /** Evento de control encargado por un cliente: hasta cuándo lo puede mirar. */
+  clientId?: string | null;
+  clientAccessEnabled?: boolean;
+  clientAccessUntil?: Date | null;
   sessions: {
     id: string;
+    startsAt: Date;
     endsAt: Date | null;
     ticketTypes: unknown[];
     venue: { id: string; name: string; directions: string | null; mapUrl: string | null };
@@ -31,6 +36,9 @@ function controlChecks(event: ChecklistEvent, venueCount: number): EventCheck[] 
   const missingAccesses = event.sessions.find((s) => (s._count?.tickets ?? 0) === 0);
   const missingPorters = event.sessions.find((s) => (s._count?.doorAssignments ?? 0) === 0);
   const some = event.sessions.length > 0;
+  // El acceso del cliente tiene que llegar al menos hasta la última función.
+  const last = Math.max(0, ...event.sessions.map((s) => s.startsAt.getTime()));
+  const clientSees = Boolean(event.clientAccessEnabled && event.clientAccessUntil && event.clientAccessUntil.getTime() > last);
   return [
     { done: venueCount > 0 || some, required: true, text: "Un recinto", href: `/eventos/${event.id}/asistente/lugar`, action: "Elegir o crear" },
     { done: some, required: true, text: `${noun.One} con día y hora`, href: `/eventos/${event.id}/asistente/lugar`, action: `Agregar ${noun.one}` },
@@ -69,6 +77,9 @@ function controlChecks(event: ChecklistEvent, venueCount: number): EventCheck[] 
       href: `/eventos/${event.id}/accesos#correos`,
       action: "Agregar",
     },
+    ...(event.clientId
+      ? [{ done: clientSees, required: false, text: "El cliente puede mirar el evento (ingresos y rechazos en vivo)", href: `${tab("configuracion")}#cliente`, action: "Abrir su acceso" }]
+      : []),
   ];
 }
 

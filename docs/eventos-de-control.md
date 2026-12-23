@@ -38,6 +38,14 @@ puerta y, al terminar cada función, le llega a iPass el reporte de accesos comp
    reciben (hasta 10). «Enviar ahora» lo manda en el momento (dice «parcial» si la función no terminó) y no reemplaza al
    automático.
 
+8. **Que el cliente lo mire en vivo** (opcional): Clientes → «Nuevo cliente»; Usuarios → crear su cuenta con el rol
+   «Cliente (solo lectura)»; y en el evento, Configuración → elegir el cliente → «Espacio del cliente» → marcar que puede
+   verlo y guardar. Entra al mismo panel con su correo y ve **solo ese evento y solo para mirar**:
+   - *Ingreso en vivo* (se actualiza cada 5 segundos): cuántos ingresaron, cuántos hay en cada zona, qué hizo cada portero
+     (puerta, ingresos, rechazos y su última lectura) y las últimas 50 lecturas, aceptadas y rechazadas con su motivo.
+   - *Reporte de accesos* por función, para imprimir o descargar en Excel.
+   El acceso se cierra solo en la fecha indicada (por defecto, 24 horas después de la última función).
+
 **Con manillas:** si el evento activa «Manillas con QR», cada acceso puede llevar además una manilla para las zonas
 internas (VIP, camerinos). La plantilla suma la columna «Código de manilla» y el reporte, la relación entre ambos códigos.
 Ver [manillas-con-qr.md](manillas-con-qr.md).
@@ -59,9 +67,10 @@ Ver [manillas-con-qr.md](manillas-con-qr.md).
 ## Permisos
 
 - Crear un evento de control, activarlo, definir los correos y enviar el reporte: solo cuentas de iPass.
-- Los nombres y carnets completos (en pantalla y en el Excel) solo los ve iPass; el resto ve iniciales.
-- Un evento de control **no tiene espacio del cliente**: aunque se le asigne un cliente, la cuenta del cliente no lo ve
-  (ni la lista, ni el detalle, ni la descarga). Al guardar un evento como control, el espacio se cierra solo.
+- Los nombres y carnets completos (en pantalla y en el Excel) los ven iPass y el cliente al que se le abrió el evento (es su
+  propia lista); el resto ve iniciales.
+- El **cliente** solo mira, y solo los eventos que tiene asignados con el espacio abierto. No puede importar, editar, asignar
+  porteros, vincular manillas, leer entradas ni enviar el reporte. Al cerrarse el espacio deja de ver el evento.
 - No aparece en los filtros de Ventas ni en Promociones (nunca tiene ventas).
 - App de puerta y canje NFC: solo cuentas asignadas a la función y con el evento activo (en los eventos con venta,
   los dueños y administradores siguen viendo todas las funciones).

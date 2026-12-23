@@ -87,6 +87,7 @@ class Assignment {
     required this.venue,
     required this.gates,
     required this.methods,
+    this.wristbands = false,
   });
 
   final String sessionId;
@@ -100,6 +101,10 @@ class Assignment {
   /// Métodos de lectura que admiten las entradas de esta función.
   final List<AccessMethod> methods;
 
+  /// El evento usa «Manillas con QR»: a cada entrada se le vincula el QR impreso de una manilla. Un servidor anterior no lo
+  /// manda.
+  final bool wristbands;
+
   factory Assignment.fromJson(Map<String, dynamic> json) => Assignment(
         sessionId: json['sessionId'] as String,
         title: json['title'] as String,
@@ -110,6 +115,7 @@ class Assignment {
           for (final m in json['methods'] as List)
             if (AccessMethod.fromApi(m as String) != null) AccessMethod.fromApi(m)!,
         ],
+        wristbands: json['wristbands'] as bool? ?? false,
       );
 }
 
@@ -121,7 +127,58 @@ extension AssignmentJson on Assignment {
         'venue': venue,
         'gates': [for (final g in gates) g.toJson()],
         'methods': [for (final m in methods) m.api],
+        if (wristbands) 'wristbands': true,
       };
+}
+
+/// Lo que respondió el servidor al leer una entrada para canjearla: de quién es y qué se le puede vincular.
+class RedeemTicket {
+  const RedeemTicket({
+    required this.code,
+    this.holder,
+    this.document,
+    this.type,
+    this.seat,
+    this.nfc = false,
+    this.currentUid,
+    this.qrWristbands = false,
+    this.currentWristband,
+    this.notice,
+  });
+
+  final String code;
+  final String? holder;
+  final String? document;
+  final String? type;
+  final String? seat;
+
+  /// Admite una tarjeta o manilla NFC, y la que ya tiene.
+  final bool nfc;
+  final String? currentUid;
+
+  /// Admite una manilla con QR, y la que ya tiene (el código impreso).
+  final bool qrWristbands;
+  final String? currentWristband;
+
+  /// Se puede vincular, pero hay algo que avisar (por ejemplo, que su tipo no abre ninguna zona interna).
+  final String? notice;
+
+  factory RedeemTicket.fromJson(Map<String, dynamic> json) => RedeemTicket(
+        code: json['code'] as String,
+        holder: json['holder'] as String?,
+        document: json['document'] as String?,
+        type: json['type'] as String?,
+        seat: json['seat'] as String?,
+        nfc: json['nfc'] as bool? ?? false,
+        currentUid: json['currentUid'] as String?,
+        qrWristbands: json['qrWristbands'] as bool? ?? false,
+        currentWristband: json['currentWristband'] as String?,
+        notice: json['notice'] as String?,
+      );
+
+  /// Una entrada de la lista descargada en este teléfono: solo se canjea por NFC.
+  factory RedeemTicket.fromRow(TicketRow t) =>
+      RedeemTicket(code: t.code, holder: t.holder, document: t.document, type: t.type, seat: t.seat, nfc: true, currentUid: t.nfcUid);
 }
 
 /// Estado de una entrada en la lista descargada.

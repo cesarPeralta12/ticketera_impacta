@@ -79,7 +79,7 @@ export default async function ClientsPage({ searchParams }: { searchParams: Prom
             ) : (
               <ul className="mt-1 space-y-1 text-sm">
                 {c.events.map((e) => (
-                  <li key={e.id} className="flex items-center justify-between gap-2">
+                  <li key={e.id} className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
                     <Link href={`/eventos/${e.id}`} className="hover:text-[var(--accent)]">
                       {e.title}
                     </Link>

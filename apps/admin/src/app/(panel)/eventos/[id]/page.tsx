@@ -465,11 +465,10 @@ export default async function EventDetailPage({ params, searchParams }: Props) {
           {tab === "configuracion" && (
           <>
           {clientMode && (
-            <section className="card p-6">
+            <section id="cliente" className="card scroll-mt-6 p-6">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <h2 className="eyebrow">Espacio del cliente</h2>
                 {event.client &&
-                  !control &&
                   (accessOpen ? (
                     <span className="badge bg-[var(--success-soft)] text-[var(--success)]">
                       Abierto hasta {formatDateTime(event.clientAccessUntil!, tz)}
@@ -478,13 +477,7 @@ export default async function EventDetailPage({ params, searchParams }: Props) {
                     <span className="badge bg-[var(--surface-2)] text-[var(--ink-dim)]">Cerrado</span>
                   ))}
               </div>
-              {control ? (
-                <p className="text-sm text-[var(--ink-muted)]">
-                  {event.client ? <>Evento de control para {event.client.name}. </> : null}
-                  Un evento de control no tiene espacio del cliente: los accesos, el reporte y los nombres y carnets son
-                  solo para iPass.
-                </p>
-              ) : !event.client ? (
+              {!event.client ? (
                 <p className="text-sm text-[var(--ink-muted)]">
                   Es un evento propio. Para que un organizador lo siga, asígnale un cliente en &ldquo;Editar datos del
                   evento&rdquo;.
@@ -494,7 +487,9 @@ export default async function EventDetailPage({ params, searchParams }: Props) {
                   <input type="hidden" name="eventId" value={event.id} />
                   <label className="flex items-center gap-2 text-sm">
                     <input type="checkbox" name="enabled" defaultChecked={event.clientAccessEnabled} className="h-4 w-4" />
-                    {event.client.name} puede ver ventas, ingresos y reportes de este evento
+                    {control
+                      ? `${event.client.name} puede ver este evento en vivo: ingresos, rechazos, porteros y reporte de accesos`
+                      : `${event.client.name} puede ver ventas, ingresos y reportes de este evento`}
                   </label>
                   <label className="label">
                     Hasta
@@ -509,8 +504,9 @@ export default async function EventDetailPage({ params, searchParams }: Props) {
                     Guardar
                   </button>
                   <p className="basis-full text-xs text-[var(--ink-dim)]">
+                    {control && "Solo mira: no puede cambiar nada ni leer entradas. Ve los nombres y carnets de su lista. "}
                     Es temporal: se cierra sola en esa fecha (por defecto, 24 h después de la última función). Las cuentas del
-                    cliente se crean en Usuarios con el rol &ldquo;Cliente / organizador&rdquo;.
+                    cliente se crean en Usuarios con el rol &ldquo;Cliente (solo lectura)&rdquo;.
                   </p>
                 </ActionForm>
               )}

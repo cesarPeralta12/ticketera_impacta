@@ -101,9 +101,8 @@ const eventSchema = z.object({
  * eventos» ni pasa a cashless.
  */
 function controlData(data: z.infer<typeof eventSchema>) {
-  // Un evento de control es solo de iPass: tampoco tiene espacio del cliente (la lista lleva nombres y carnets).
   return data.mode === "CONTROL"
-    ? { ...data, transfersEnabled: false, small: false, cashless: false, clientAccessEnabled: false, clientAccessUntil: null }
+    ? { ...data, transfersEnabled: false, small: false, cashless: false }
     : data;
 }
 

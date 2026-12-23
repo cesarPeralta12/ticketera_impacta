@@ -518,7 +518,8 @@ class _ExitSheetState extends State<_ExitSheet> with SingleTickerProviderStateMi
 // ───────────────────────── Escribir el código ─────────────────────────
 
 /// Pide el código a mano (y el número de 6 dígitos si es de QR dinámico). Devuelve el texto o null.
-Future<String?> showManualEntry(BuildContext context) {
+/// Escribir un código a mano. Con [wristband], el impreso en una manilla (sin el número del QR dinámico).
+Future<String?> showManualEntry(BuildContext context, {bool wristband = false}) {
   final code = TextEditingController();
   final otp = TextEditingController();
   String joined() => '${code.text.trim()} ${otp.text.trim()}'.trim();
@@ -533,19 +534,28 @@ Future<String?> showManualEntry(BuildContext context) {
         children: [
           const Text('Escribir el código', style: Type.title),
           const SizedBox(height: 4),
-          const Text('Por si el lector no puede leer la entrada.', style: Type.muted),
+          Text(wristband ? 'El que está impreso en la manilla, junto al QR.' : 'Por si el lector no puede leer la entrada.', style: Type.muted),
           const SizedBox(height: 18),
-          AppField(controller: code, label: 'Código de la entrada (o del proveedor)', icon: Icons.tag_rounded, autofocus: true, capitalization: TextCapitalization.characters),
-          const SizedBox(height: 12),
           AppField(
-            controller: otp,
-            label: 'Número de 6 dígitos (solo QR dinámico)',
-            icon: Icons.pin_outlined,
-            keyboardType: TextInputType.number,
-            onSubmitted: (_) => Navigator.pop(context, joined()),
+            controller: code,
+            label: wristband ? 'Código de la manilla' : 'Código de la entrada (o del proveedor)',
+            icon: Icons.tag_rounded,
+            autofocus: true,
+            capitalization: TextCapitalization.characters,
+            onSubmitted: wristband ? (_) => Navigator.pop(context, joined()) : null,
           ),
+          if (!wristband) ...[
+            const SizedBox(height: 12),
+            AppField(
+              controller: otp,
+              label: 'Número de 6 dígitos (solo QR dinámico)',
+              icon: Icons.pin_outlined,
+              keyboardType: TextInputType.number,
+              onSubmitted: (_) => Navigator.pop(context, joined()),
+            ),
+          ],
           const SizedBox(height: 18),
-          PrimaryButton(label: 'VALIDAR', icon: Icons.check_rounded, onPressed: () => Navigator.pop(context, joined())),
+          PrimaryButton(label: wristband ? 'VINCULAR' : 'VALIDAR', icon: Icons.check_rounded, onPressed: () => Navigator.pop(context, joined())),
         ],
       ),
     ),

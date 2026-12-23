@@ -214,14 +214,14 @@ export async function isControlEventFor(eventId: string) {
 
 /**
  * Evento que este usuario puede ver: cualquiera de la organización para IMPACTA; para un
- * cliente, solo los suyos y solo mientras su espacio temporal esté abierto.
+ * cliente, solo los suyos y solo mientras su espacio temporal esté abierto. También los de control que
+ * le encargó a iPass: el rol cliente no tiene ninguna acción sobre ellos, solo los mira.
  */
 export async function visibleEvent(staff: Staff, eventId: string) {
   const event = await prisma.event.findFirst({ where: { id: eventId, organizationId: staff.organization.id } });
   if (!event) return null;
   if (can(staff, ROLES.manage)) return event;
-  // Un evento de control es solo de iPass: el cliente no lo ve aunque le hayan abierto el espacio antes de pasarlo a control.
-  if (staff.role === "CLIENT" && staff.client && event.clientId === staff.client.id && event.mode !== "CONTROL" && clientAccessOpen(event)) {
+  if (staff.role === "CLIENT" && staff.client && event.clientId === staff.client.id && clientAccessOpen(event)) {
     return event;
   }
   return null;

@@ -320,6 +320,15 @@ class DoorService extends ChangeNotifier {
     await db.setNfcUid(sessionId, code, uid);
   }
 
+  // ── Canje: manillas con QR ──
+
+  /// La entrada que corresponde a lo leído, según el servidor (necesita internet, igual que vincular).
+  Future<RedeemTicket> findForRedeem(String sessionId, String read) => _guard((api) => api.findForRedeem(sessionId: sessionId, read: read));
+
+  /// Vincula el QR de una manilla a una entrada. Si falla, lanza [ApiException] con el motivo.
+  Future<String> linkWristband({required String sessionId, required String code, required String wristband, bool replace = false}) =>
+      _guard((api) => api.linkWristband(sessionId: sessionId, code: code, wristband: wristband, replace: replace));
+
   /// Descarga completa de la función para la puerta elegida (reemplaza lo descargado antes).
   Future<SessionMeta> download(Assignment a, Gate? gate) async {
     final started = DateTime.now();

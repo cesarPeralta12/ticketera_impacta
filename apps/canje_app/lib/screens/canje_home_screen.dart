@@ -75,13 +75,20 @@ class _CanjeHomeScreenState extends State<CanjeHomeScreen> {
       _error = null;
     });
     try {
-      // El canje no depende de una puerta: se baja la lista completa de la función (con la primera puerta que haya).
-      _meta = await _s.download(a, a.gates.firstOrNull);
+      // El canje no depende de una puerta: sin elegir ninguna, el servidor manda completas las entradas de toda la función.
+      _meta = await _s.download(a, null);
       if (mounted) AppServices.of(context).feedback.done();
     } on ApiException catch (e) {
       _error = e.offline ? 'Sin conexión. Conéctate a internet para descargar las entradas.' : e.message;
     }
     if (mounted) setState(() => _downloading = false);
+  }
+
+  /// «Actualizar»: las funciones otra vez (por si en el panel activaron las manillas) y sus entradas.
+  Future<void> _refresh() async {
+    setState(() => _downloading = true);
+    await _load();
+    await _download();
   }
 
   String _date(DateTime d) {
@@ -166,7 +173,7 @@ class _CanjeHomeScreenState extends State<CanjeHomeScreen> {
               const SizedBox(height: 22),
               Text('Hola, $first', style: Type.title.copyWith(fontSize: 24)),
               const SizedBox(height: 2),
-              const Text('Cambia una entrada por una tarjeta o manilla NFC.', style: Type.muted),
+              const Text('Cambia una entrada por una manilla con QR o una tarjeta NFC.', style: Type.muted),
               const SizedBox(height: 20),
               if (_error != null) ...[
                 Container(
@@ -219,7 +226,7 @@ class _CanjeHomeScreenState extends State<CanjeHomeScreen> {
                       const SizedBox(width: 12),
                       Expanded(child: Text(meta == null ? 'Entradas sin descargar' : 'Entradas descargadas', style: Type.body.copyWith(fontWeight: FontWeight.w700))),
                       GestureDetector(
-                        onTap: _downloading ? null : _download,
+                        onTap: _downloading ? null : _refresh,
                         child: _downloading
                             ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5, color: Brand.accent))
                             : Text(meta == null ? 'Descargar' : 'Actualizar', style: Type.body.copyWith(color: Brand.pink, fontWeight: FontWeight.w700)),
@@ -231,9 +238,9 @@ class _CanjeHomeScreenState extends State<CanjeHomeScreen> {
                 if (meta == null)
                   Text('Descarga las entradas para empezar a canjear.', textAlign: TextAlign.center, style: Type.muted.copyWith(fontSize: 15))
                 else ...[
-                  PrimaryButton(label: 'Canjear entrada', icon: Icons.nfc_rounded, onPressed: () => _open(RedeemScreen(service: _s, meta: meta, assignment: a))),
+                  PrimaryButton(label: 'Canjear entrada', icon: a.wristbands ? Icons.qr_code_scanner_rounded : Icons.nfc_rounded, onPressed: () => _open(RedeemScreen(service: _s, meta: meta, assignment: a))),
                   const SizedBox(height: 12),
-                  GhostButton(label: 'Leer una tarjeta', icon: Icons.contactless_outlined, onPressed: () => _open(ReadCardScreen(service: _s, meta: meta))),
+                  GhostButton(label: 'Leer una tarjeta NFC', icon: Icons.contactless_outlined, onPressed: () => _open(ReadCardScreen(service: _s, meta: meta))),
                 ],
               ],
             ],
