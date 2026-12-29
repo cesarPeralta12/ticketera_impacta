@@ -4,6 +4,7 @@ import { useActionState, useRef, useState, useTransition, type FormEvent } from 
 import {
   DEFAULT_CODE_RULE,
   FIELD_LABEL,
+  UPLOAD_MAX_BYTES,
   columnLetter,
   normalizeExternalCode,
   valueKey,
@@ -12,6 +13,7 @@ import {
   type ImportMapping,
   type MappableField,
 } from "@ticketera/core";
+import { FileInput } from "@/components/file-input";
 import {
   analyzeExternalFileAction,
   createExternalImportAction,
@@ -103,11 +105,14 @@ export function ExternalImport({
   /** Lee el archivo (o lo vuelve a leer con otra hoja o fila de títulos) y abre la ventana con lo sugerido. */
   function analyze(options: { sheet?: string; headerRow?: number } = {}) {
     const form = formRef.current!;
-    const file = (form.elements.namedItem("file") as HTMLInputElement).files?.[0];
+    const input = form.elements.namedItem("file") as HTMLInputElement;
+    const file = input.files?.[0];
     if (!file) {
       setAnalyzeError("Elige el archivo primero.");
       return;
     }
+    // Muy pesado: el motivo ya está escrito debajo del campo.
+    if (!input.reportValidity()) return;
     const data = new FormData();
     data.set("eventId", eventId);
     data.set("file", file);
@@ -236,13 +241,12 @@ export function ExternalImport({
       <div className="flex flex-wrap items-end gap-3">
         <label className="label min-w-[16rem] flex-1">
           Archivo (.xlsx o .csv), con cualquier formato
-          <input
+          <FileInput
             name="file"
-            type="file"
             accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             required
-            className="field"
-            onChange={() => {
+            maxBytes={UPLOAD_MAX_BYTES.importFile}
+            onPick={() => {
               setAnalysis(null);
               setAnalyzeError(null);
             }}

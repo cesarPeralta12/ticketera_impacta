@@ -39,5 +39,6 @@ export * from "./status";
 export * from "./ticket-image";
 export * from "./ticket-models";
 export * from "./transfers";
+export * from "./uploads";
 export * from "./venue-templates";
 export * from "./zone-geometry";

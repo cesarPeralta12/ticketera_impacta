@@ -7,7 +7,9 @@ import {
   MAX_ROWS,
   MAX_SEATS_PER_ROW,
   TABLE_RADIUS,
+  UPLOAD_MAX_BYTES,
   computeSeatPositions,
+  fileSizeLabel,
   isSeatedTablesLayout,
   isTablesLayout,
   isWholeTablesLayout,
@@ -338,8 +340,6 @@ export async function createVenueFromTemplateAction(_prev: FormState, formData: 
   redirect(`/recintos/${venue.id}`);
 }
 
-const PLAN_MAX_BYTES = 4_000_000;
-
 /** Tipo real de la imagen por sus primeros bytes (no por la extensión): PNG, JPG, WebP o SVG. */
 function planImageType(bytes: Uint8Array): string | null {
   if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return "image/png";
@@ -363,7 +363,7 @@ export async function updatePlanImageAction(_prev: FormState, formData: FormData
   }
   const file = formData.get("image");
   if (file instanceof File && file.size > 0) {
-    if (file.size > PLAN_MAX_BYTES) return { fieldErrors: { image: "La imagen supera 4 MB." } };
+    if (file.size > UPLOAD_MAX_BYTES.venuePlan) return { fieldErrors: { image: `La imagen supera ${fileSizeLabel(UPLOAD_MAX_BYTES.venuePlan)}.` } };
     const bytes = new Uint8Array(await file.arrayBuffer());
     const type = planImageType(bytes);
     if (!type) return { fieldErrors: { image: "Sube un PNG, JPG, WebP o SVG." } };

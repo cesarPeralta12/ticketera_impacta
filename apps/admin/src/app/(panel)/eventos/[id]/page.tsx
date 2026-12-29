@@ -51,14 +51,28 @@ const TABS = [
 ] as const;
 type Tab = (typeof TABS)[number]["key"];
 
+/** Un cliente sin cuentas no tiene con qué entrar, aunque su espacio esté abierto. */
+function NoClientAccounts() {
+  return (
+    <p>
+      No tiene ninguna cuenta activa para entrar: créala en{" "}
+      <Link href="/usuarios" className="underline">
+        Usuarios
+      </Link>{" "}
+      con el rol &ldquo;Cliente (solo lectura)&rdquo;.
+    </p>
+  );
+}
+
 export default async function EventDetailPage({ params, searchParams }: Props) {
   await connection();
   const staff = await requireStaff(ROLES.manage);
   const requested = (await searchParams).tab;
+  const now = new Date();
   const event = await prisma.event.findFirst({
     where: { id: (await params).id, organizationId: staff.organization.id },
     include: {
-      client: true,
+      client: { include: { _count: { select: { memberships: { where: { user: { active: true } } } } } } },
       sessions: {
         where: { cancelledAt: null },
         orderBy: { startsAt: "asc" },
@@ -69,7 +83,7 @@ export default async function EventDetailPage({ params, searchParams }: Props) {
         },
       },
       // Funciones que la web todavía vende: sin ninguna, el evento publicado deja de verse en la web.
-      _count: { select: { sessions: { where: { cancelledAt: null, ...onlineOnSaleWhere(new Date()) } } } },
+      _count: { select: { sessions: { where: { cancelledAt: null, ...onlineOnSaleWhere(now) } } } },
     },
   });
   if (!event) notFound();
@@ -105,6 +119,11 @@ export default async function EventDetailPage({ params, searchParams }: Props) {
   const ready = event.sessions.length > 0 && event.sessions.every((s) => s.ticketTypes.length > 0);
   const tz = event.sessions[0]?.venue.timezone ?? DEFAULT_TIMEZONE;
   const accessOpen = clientAccessOpen(event);
+  const accessExpired = event.clientAccessUntil !== null && event.clientAccessUntil <= now;
+  // El cliente está puesto pero no ve el evento (acceso sin abrir o vencido antes de la función), o nadie suyo puede entrar.
+  const ended = event.sessions.length > 0 && event.sessions.every((s) => (s.endsAt ?? s.startsAt) <= now);
+  const clientBlind = !accessOpen && !ended && event.status !== "CANCELLED";
+  const clientWithoutAccounts = event.client !== null && event.client._count.memberships === 0;
   // "Clientes" es el modo en que Impacta opera el evento para otro: solo en la organización de Impacta.
   const clientMode = staff.organization.isPlatform;
   // Un organizador no publica: envía a revisión y Impacta aprueba.
@@ -204,6 +223,25 @@ export default async function EventDetailPage({ params, searchParams }: Props) {
           <p className="font-semibold text-[var(--warn)]">iPass devolvió este evento</p>
           <p className="mt-1">{event.reviewNote}</p>
           <p className="mt-1 text-xs text-[var(--ink-muted)]">Corrígelo y vuelve a enviarlo a revisión.</p>
+        </div>
+      )}
+
+      {clientMode && !staff.readOnly && event.client && tab !== "configuracion" && (clientBlind || (accessOpen && clientWithoutAccounts)) && (
+        <div role="status" className="space-y-2 rounded-lg border border-[var(--warn)]/40 bg-[var(--warn-soft)] px-5 py-4 text-sm">
+          <p className="font-semibold text-[var(--warn)]">{event.client.name} todavía no ve este evento</p>
+          {clientWithoutAccounts && <NoClientAccounts />}
+          {clientBlind && (
+            <>
+              <p>Ya es el cliente del evento, pero su acceso está cerrado. Ábrelo cuando quieras que lo siga en vivo; solo mira, no cambia nada.</p>
+              <ActionForm action={updateClientAccessAction}>
+                <input type="hidden" name="eventId" value={event.id} />
+                <input type="hidden" name="enabled" value="on" />
+                <button type="submit" className="btn text-xs">
+                  Abrirle el acceso hasta el {formatDateTime(suggestedUntil, tz)}
+                </button>
+              </ActionForm>
+            </>
+          )}
         </div>
       )}
 
@@ -474,19 +512,19 @@ export default async function EventDetailPage({ params, searchParams }: Props) {
                       Abierto hasta {formatDateTime(event.clientAccessUntil!, tz)}
                     </span>
                   ) : (
-                    <span className="badge bg-[var(--surface-2)] text-[var(--ink-dim)]">Cerrado</span>
+                    <span className="badge bg-[var(--warn-soft)] text-[var(--warn)]">Cerrado: {event.client.name} no lo ve</span>
                   ))}
               </div>
               {!event.client ? (
                 <p className="text-sm text-[var(--ink-muted)]">
-                  Es un evento propio. Para que un organizador lo siga, asígnale un cliente en &ldquo;Editar datos del
-                  evento&rdquo;.
+                  Es un evento propio. Para que otra empresa lo siga, elígela como cliente más abajo, en &ldquo;Datos del
+                  evento&rdquo;, y después ábrele el acceso aquí.
                 </p>
               ) : (
                 <ActionForm action={updateClientAccessAction} successMessage="Guardado." className="flex flex-wrap items-end gap-4">
                   <input type="hidden" name="eventId" value={event.id} />
                   <label className="flex items-center gap-2 text-sm">
-                    <input type="checkbox" name="enabled" defaultChecked={event.clientAccessEnabled} className="h-4 w-4" />
+                    <input type="checkbox" name="enabled" defaultChecked={accessOpen} className="h-4 w-4" />
                     {control
                       ? `${event.client.name} puede ver este evento en vivo: ingresos, rechazos, porteros y reporte de accesos`
                       : `${event.client.name} puede ver ventas, ingresos y reportes de este evento`}
@@ -496,7 +534,7 @@ export default async function EventDetailPage({ params, searchParams }: Props) {
                     <input
                       type="datetime-local"
                       name="until"
-                      defaultValue={utcToZonedInput(event.clientAccessUntil ?? suggestedUntil, tz)}
+                      defaultValue={utcToZonedInput(event.clientAccessUntil && !accessExpired ? event.clientAccessUntil : suggestedUntil, tz)}
                       className="field"
                     />
                   </label>
@@ -508,6 +546,11 @@ export default async function EventDetailPage({ params, searchParams }: Props) {
                     Es temporal: se cierra sola en esa fecha (por defecto, 24 h después de la última función). Las cuentas del
                     cliente se crean en Usuarios con el rol &ldquo;Cliente (solo lectura)&rdquo;.
                   </p>
+                  {clientWithoutAccounts && (
+                    <div className="basis-full text-sm text-[var(--warn)]">
+                      <NoClientAccounts />
+                    </div>
+                  )}
                 </ActionForm>
               )}
             </section>

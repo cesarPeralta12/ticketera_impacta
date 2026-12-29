@@ -44,7 +44,8 @@ export async function SalesAccessCard({
       </div>
 
       {!bar && (
-      <ActionForm action={updateSalesSettingsAction} className="flex flex-wrap items-end gap-6">
+      // key: al pasar la cuenta a otra organización su alcance cambia, y el formulario no puede quedarse con el anterior.
+      <ActionForm key={organizationId} action={updateSalesSettingsAction} className="flex flex-wrap items-end gap-6">
         <input type="hidden" name="userId" value={userId} />
         <fieldset className="label">
           <legend className="mb-1.5">Alcance</legend>

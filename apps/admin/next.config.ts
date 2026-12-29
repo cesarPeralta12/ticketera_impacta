@@ -48,7 +48,9 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   // El proxy guarda en memoria el cuerpo de cada petición hasta este tope (por defecto 10 MB; lo demás se corta):
   // el material promocional pesa hasta 25 MB, así que se sube el tope para que no llegue incompleto.
-  experimental: { serverActions: { bodySizeLimit: "1mb" }, proxyClientMaxBodySize: "30mb" },
+  // Los formularios suben archivos de hasta 5 MB (UPLOAD_MAX_BYTES en @ticketera/core): con un tope menor, un archivo
+  // permitido tumba la página.
+  experimental: { serverActions: { bodySizeLimit: "6mb" }, proxyClientMaxBodySize: "30mb" },
   async headers() {
     return [
       { source: "/:path*", headers: securityHeaders },

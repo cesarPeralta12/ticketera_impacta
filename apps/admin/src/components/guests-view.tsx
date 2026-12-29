@@ -1,7 +1,8 @@
 import Link from "next/link";
-import { formatCode, formatDateTime } from "@ticketera/core";
+import { UPLOAD_MAX_BYTES, formatCode, formatDateTime } from "@ticketera/core";
 import { getSessionAvailability, prisma } from "@ticketera/db";
 import { ActionForm } from "@/components/action-form";
+import { FileInput } from "@/components/file-input";
 import { addGuestsAction, cancelGuestAction, createGuestTypeAction } from "@/lib/actions/guests";
 import { TICKET_STATUS } from "@/lib/labels";
 import { orderUrl } from "@/lib/qr";
@@ -184,9 +185,9 @@ export async function GuestsView({
             </label>
             <label className="label">
               O sube un archivo de Excel (.xlsx) o CSV
-              <input
+              <FileInput
                 name="file"
-                type="file"
+                maxBytes={UPLOAD_MAX_BYTES.guestList}
                 accept=".xlsx,.csv,.txt,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv,text/plain"
                 className="text-sm"
               />

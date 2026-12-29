@@ -2,10 +2,11 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { MIN_PASSWORD_LENGTH, StaffRole, createStaffUser, prisma, revokeAllSessions } from "@ticketera/db";
+import { DomainError, MIN_PASSWORD_LENGTH, StaffRole, createStaffUser, moveStaffAccount, prisma, renewTemporaryPasswords, revokeAllSessions } from "@ticketera/db";
 import { formObject, zodErrors, type FormState } from "@/lib/forms";
 import { STAFF_ROLES, accountOrganizationId, canManageRole } from "@/lib/account-scope";
-import { ROLES, requireAccountAdmin, requireEditor } from "@/lib/session";
+import { ROLE_LABEL } from "@/lib/labels";
+import { ROLES, isGlobalView, requireAccountAdmin, requireEditor, requirePlatform } from "@/lib/session";
 import { logAudit } from "@/lib/audit";
 
 const staffSchema = z.object({
@@ -129,4 +130,59 @@ export async function revokeUserSessionsAction(_prev: FormState, formData: FormD
   await logAudit({ actorType: "staff", actorId: staff.id, action: "auth.sessions_revoked", entity: "StaffUser", entityId: target.id, data: { by: "admin", devices } });
   revalidatePath("/usuarios", "layout");
   return { ok: true };
+}
+
+/** Una fila de la lista de accesos. `panel`: entra por el navegador (cajero, promotor); si no, por la app del celular. */
+export type AccessRow = { userId: string; name: string; email: string; password: string; role: string; organizationName: string; panel: boolean };
+export type AccessListResult = { ok: true; rows: AccessRow[] } | { ok: false; error: string };
+
+/**
+ * Lista de accesos para entregar al personal: genera una contraseña temporal nueva para cada cuenta elegida y la
+ * devuelve esta única vez. Mismo permiso que crear cuentas, y solo con las que todavía no eligieron su contraseña.
+ */
+export async function accessListAction(userIds: string[]): Promise<AccessListResult> {
+  const staff = await requireAccountAdmin();
+  const parsed = z.array(z.string().min(1).max(64)).min(1).max(1000).safeParse(userIds);
+  if (!parsed.success) return { ok: false, error: "Elige al menos una cuenta." };
+  try {
+    const renewed = await renewTemporaryPasswords({ userIds: parsed.data, organizationId: isGlobalView(staff) ? null : staff.organization.id });
+    if (renewed.length === 0) return { ok: false, error: "Esas cuentas ya tienen su propia contraseña. Recarga la página para ver las que faltan." };
+    // Queda anotado quién lo hizo y con qué cuentas; la contraseña, nunca.
+    for (const r of renewed) {
+      await logAudit({ actorType: "staff", actorId: staff.id, organizationId: r.organizationId, action: "staff.temp_password", entity: "StaffUser", entityId: r.userId });
+    }
+    return {
+      ok: true,
+      rows: renewed.map((r) => ({
+        userId: r.userId,
+        name: r.name,
+        email: r.email,
+        password: r.password,
+        role: ROLE_LABEL[r.role],
+        organizationName: r.organizationName,
+        panel: r.role === "CASHIER" || r.role === "PROMOTER",
+      })),
+    };
+  } catch (error) {
+    if (error instanceof DomainError) return { ok: false, error: error.message };
+    throw error;
+  }
+}
+
+/** Pasa la cuenta de un portero, cajero o barra a otra organización (solo iPass). Pierde lo que tenía asignado. */
+export async function moveAccountAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  const staff = await requirePlatform();
+  const userId = String(formData.get("userId") ?? "");
+  const toOrganizationId = String(formData.get("organizationId") ?? "");
+  const fromOrganizationId = await accountOrganizationId(staff, userId);
+  if (!fromOrganizationId) return { error: "Cuenta no encontrada." };
+  try {
+    const moved = await moveStaffAccount({ userId, fromOrganizationId, toOrganizationId });
+    await logAudit({ actorType: "staff", actorId: staff.id, action: "staff.move", entity: "StaffUser", entityId: userId, data: { from: fromOrganizationId, to: toOrganizationId } });
+    revalidatePath("/usuarios", "layout");
+    return { ok: true, message: `Listo: la cuenta ahora es de ${moved.organizationName}. Asígnale abajo lo que va a trabajar.` };
+  } catch (error) {
+    if (error instanceof DomainError) return { error: error.message };
+    throw error;
+  }
 }

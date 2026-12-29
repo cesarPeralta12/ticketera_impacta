@@ -2,9 +2,10 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
-import { TABLE_RADIUS, isSeatedTablesLayout, isTablesLayout, isWholeTablesLayout, isZoneLayout, mapItemsOf, type SectionShape, type ZoneShape } from "@ticketera/core";
+import { TABLE_RADIUS, UPLOAD_MAX_BYTES, VENUE_PLAN_MAX_SIDE, isSeatedTablesLayout, isTablesLayout, isWholeTablesLayout, isZoneLayout, mapItemsOf, type SectionShape, type ZoneShape } from "@ticketera/core";
 import { prisma } from "@ticketera/db";
 import { ActionForm } from "@/components/action-form";
+import { FileInput } from "@/components/file-input";
 import {
   addAccessPointAction,
   addZoneAction,
@@ -261,14 +262,19 @@ export default async function VenuePage({ params, searchParams }: Props) {
             Plano de fondo para calcar <span className="font-normal text-[var(--ink-dim)]">· {plan ? "cargado" : "opcional"}; el comprador no lo ve</span>
           </summary>
           <p className="mt-3 text-sm text-[var(--ink-muted)]">
-            Sube una foto o el plano del local (PNG, JPG, WebP o SVG, hasta 4 MB): aparece de fondo en los editores de abajo para
+            Sube una foto o el plano del local (PNG, JPG, WebP o SVG; si pesa mucho se achica sola): aparece de fondo en los editores de abajo para
             ubicar butacas, mesas, zonas y lounges encima, a escala.
           </p>
           <ActionForm action={updatePlanImageAction} className="mt-3 flex flex-wrap items-end gap-3">
             <input type="hidden" name="venueId" value={venue.id} />
             <label className="label">
               Imagen
-              <input name="image" type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" className="field" />
+              <FileInput
+                name="image"
+                accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                maxBytes={UPLOAD_MAX_BYTES.venuePlan}
+                shrink={{ maxSide: VENUE_PLAN_MAX_SIDE, types: ["image/png", "image/jpeg", "image/webp", "image/svg+xml"] }}
+              />
             </label>
             <label className="label">
               Opacidad (%)

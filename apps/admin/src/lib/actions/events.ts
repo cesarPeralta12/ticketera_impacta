@@ -30,6 +30,7 @@ import {
   EventCategory,
   EventMode,
   Prisma,
+  clientAccessOpen,
   createEventWithinLimit,
   deleteEventCompletely,
   duplicateSession,
@@ -134,9 +135,9 @@ function eventData(input: z.infer<typeof eventSchema>) {
 
 /** El cliente elegido tiene que ser de la organización; vacío = evento propio de IMPACTA. */
 async function checkClient(organizationId: string, clientId: string | undefined) {
-  if (!clientId) return { ok: true as const, clientId: null };
+  if (!clientId) return { ok: true as const, clientId: null, name: null };
   const client = await prisma.client.findFirst({ where: { id: clientId, organizationId } });
-  return client ? { ok: true as const, clientId: client.id } : { ok: false as const };
+  return client ? { ok: true as const, clientId: client.id, name: client.name } : { ok: false as const };
 }
 
 async function uniqueSlug(title: string, excludeId?: string) {
@@ -231,6 +232,10 @@ export async function updateEventAction(_prev: FormState, formData: FormData): P
   // También si le quitaron «Usa cashless»: cashless lo marca así.
   notifyCashless(event.id, { force: event.cashless });
   revalidatePath(`/eventos/${event.id}`);
+  // Elegir el cliente no le muestra el evento: el acceso se abre aparte.
+  if (client.name && client.clientId !== event.clientId && !clientAccessOpen(event)) {
+    return { ok: true, message: `Cambios guardados. ${client.name} todavía no ve el evento: ábrele el acceso arriba, en «Espacio del cliente».` };
+  }
   return { ok: true };
 }
 

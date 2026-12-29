@@ -39,7 +39,7 @@ export async function updateClientAccessAction(_prev: FormState, formData: FormD
     include: { sessions: { take: 1, include: { venue: { select: { timezone: true } } } } },
   });
   if (!event) return { error: "Evento no encontrado." };
-  if (!event.clientId) return { error: "Primero asigna un cliente al evento (en Editar datos del evento)." };
+  if (!event.clientId) return { error: "Primero asigna un cliente al evento (en Datos del evento)." };
 
   const enabled = formData.get("enabled") === "on";
   const untilRaw = String(formData.get("until") ?? "").trim();
@@ -51,6 +51,7 @@ export async function updateClientAccessAction(_prev: FormState, formData: FormD
       } catch {
         return { fieldErrors: { until: "Fecha inválida." } };
       }
+      if (until <= new Date()) return { fieldErrors: { until: "Esa fecha ya pasó y el cliente seguiría sin ver el evento: elige una que todavía no llegó." } };
     } else {
       until = await defaultClientAccessUntil(event.id);
     }

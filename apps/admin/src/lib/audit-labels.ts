@@ -24,6 +24,8 @@ export const AUDIT_ACTION_LABEL: Record<string, string> = {
   "staff.activate": "Cuenta activada",
   "staff.deactivate": "Cuenta desactivada",
   "staff.password": "Cambio de contraseña",
+  "staff.temp_password": "Contraseña temporal nueva (lista de accesos)",
+  "staff.move": "Cuenta pasada a otra organización",
 };
 
 export const actionLabel = (action: string) => AUDIT_ACTION_LABEL[action] ?? action;

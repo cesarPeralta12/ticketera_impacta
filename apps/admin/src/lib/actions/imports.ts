@@ -6,8 +6,10 @@ import readXlsxFile, { readSheet } from "read-excel-file/universal";
 import {
   LONG_NUMBER_MARK,
   MAPPABLE_FIELDS,
+  UPLOAD_MAX_BYTES,
   detectHeaderRow,
   excelNumberText,
+  fileSizeLabel,
   parseCodeRule,
   parseDelimited,
   parseImportTable,
@@ -38,7 +40,7 @@ import { requireEditor, visibleEvent, type Staff } from "@/lib/session";
 import { logAudit } from "@/lib/audit";
 import { notifyCashless } from "@/lib/cashless";
 
-const MAX_FILE_BYTES = 5_000_000;
+const MAX_FILE_BYTES = UPLOAD_MAX_BYTES.importFile;
 /** Correos por clic: cada uno lleva sus QR; el resto se envía con otro clic ("enviar los que faltan"). */
 const EMAILS_PER_RUN = 50;
 
@@ -65,7 +67,7 @@ export async function uploadImportAction(_prev: FormState, formData: FormData): 
   if (!event) return { error: "Evento no encontrado." };
   const file = formData.get("file");
   if (!(file instanceof File) || file.size === 0) return { fieldErrors: { file: "Elige el archivo de Excel (.xlsx) o CSV." } };
-  if (file.size > MAX_FILE_BYTES) return { fieldErrors: { file: "El archivo supera 5 MB." } };
+  if (file.size > MAX_FILE_BYTES) return { fieldErrors: { file: `El archivo supera ${fileSizeLabel(MAX_FILE_BYTES)}.` } };
   if (/\.xls$/i.test(file.name)) {
     return { fieldErrors: { file: "Es un Excel antiguo (.xls): en Excel usa Archivo → Guardar como → Libro de Excel (.xlsx)." } };
   }
@@ -103,7 +105,7 @@ export async function uploadImportAction(_prev: FormState, formData: FormData): 
 /** Un archivo subido como tabla de texto: la hoja elegida de un Excel (con los números tal como están guardados) o un CSV. */
 async function readUploadedTable(file: unknown, sheet?: string): Promise<{ table: string[][]; sheets: string[]; sheet: string } | { error: string }> {
   if (!(file instanceof File) || file.size === 0) return { error: "Elige el archivo de Excel (.xlsx) o CSV." };
-  if (file.size > MAX_FILE_BYTES) return { error: "El archivo supera 5 MB." };
+  if (file.size > MAX_FILE_BYTES) return { error: `El archivo supera ${fileSizeLabel(MAX_FILE_BYTES)}.` };
   if (/\.xls$/i.test(file.name)) return { error: "Es un Excel antiguo (.xls): en Excel usa Archivo → Guardar como → Libro de Excel (.xlsx)." };
   if (/\.xlsx$/i.test(file.name)) {
     try {

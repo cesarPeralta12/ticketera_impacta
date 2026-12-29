@@ -1,7 +1,8 @@
 import Link from "next/link";
-import { formatMoney, formatSerial, nextPrefix } from "@ticketera/core";
+import { TICKET_ART_MAX_SIDE, UPLOAD_MAX_BYTES, fileSizeLabel, formatMoney, formatSerial, nextPrefix } from "@ticketera/core";
 import { listPrintBatches, prisma } from "@ticketera/db";
 import { ActionForm } from "@/components/action-form";
+import { FileInput } from "@/components/file-input";
 import { createPrintBatchAction, uploadTicketArtAction } from "@/lib/actions/printed";
 import { PAPER_FORMATS, PAPER_LABEL } from "@/lib/print/tickets-pdf";
 import { Help } from "@/components/help";
@@ -134,15 +135,21 @@ export async function PrintedCard({
             <input name="name" maxLength={60} placeholder="ej. Arte aniversario" className="field" />
           </label>
           <label className="label">
-            Imagen (PNG o JPG, hasta 3 MB)
-            <input name="art" type="file" accept="image/png,image/jpeg" required className="field" />
+            Imagen (PNG, JPG o WebP)
+            <FileInput
+              name="art"
+              accept="image/png,image/jpeg,image/webp"
+              required
+              maxBytes={UPLOAD_MAX_BYTES.ticketArt}
+              shrink={{ maxSide: TICKET_ART_MAX_SIDE, types: ["image/png", "image/jpeg"] }}
+            />
           </label>
           <button type="submit" className="btn">
             Subir diseño
           </button>
           <p className="basis-full text-xs text-[var(--ink-dim)]">
             Se dibuja de fondo en la entrada y encima van el QR, la serie y los datos (sobre un recuadro blanco para que se lean).
-            Para la imprenta, prepara el arte a 200 × 80 mm más 2 mm de sangrado.
+            Para la imprenta, prepara el arte a 200 × 80 mm más 2 mm de sangrado. Si pesa más de {fileSizeLabel(UPLOAD_MAX_BYTES.ticketArt)}, se achica sola.
           </p>
         </ActionForm>
       </details>

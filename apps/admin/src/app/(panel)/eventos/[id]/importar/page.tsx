@@ -2,9 +2,10 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
-import { MAX_IMPORT_ROWS, formatDateTime, peopleIn, type ImportMapping } from "@ticketera/core";
+import { MAX_IMPORT_ROWS, UPLOAD_MAX_BYTES, fileSizeLabel, formatDateTime, peopleIn, type ImportMapping } from "@ticketera/core";
 import { getImportContext, listImportBatches, listImportFormats, prisma } from "@ticketera/db";
 import { ActionForm } from "@/components/action-form";
+import { FileInput } from "@/components/file-input";
 import { uploadImportAction } from "@/lib/actions/imports";
 import { IMPORT_STATUS } from "@/lib/labels";
 import { ROLES, isControlEventFor, requireStaff, visibleEvent } from "@/lib/session";
@@ -196,8 +197,13 @@ export default async function ImportPage({ params }: Props) {
               <ActionForm action={uploadImportAction} className="flex flex-wrap items-end gap-3">
                 <input type="hidden" name="eventId" value={event.id} />
                 <label className="label min-w-[16rem] flex-1">
-                  Archivo (.xlsx o .csv)
-                  <input name="file" type="file" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required className="field" />
+                  Archivo (.xlsx o .csv, hasta {fileSizeLabel(UPLOAD_MAX_BYTES.importFile)})
+                  <FileInput
+                    name="file"
+                    accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                    required
+                    maxBytes={UPLOAD_MAX_BYTES.importFile}
+                  />
                 </label>
                 <button type="submit" className="btn btn-primary">
                   Revisar archivo

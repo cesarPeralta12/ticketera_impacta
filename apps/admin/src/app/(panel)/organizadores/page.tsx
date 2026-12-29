@@ -94,6 +94,13 @@ export default async function OrganizersPage({ searchParams }: Props) {
             eventos o noches, ventas e ingresos) o tener <strong>edición</strong> (crea y edita lo suyo, y lo que publica pasa por tu aprobación). Lo eliges al
             crearlo y lo puedes cambiar cuando quieras.
           </p>
+          <p className="mt-1 max-w-3xl text-sm text-[var(--ink-muted)]">
+            Un organizador solo ve los eventos creados dentro de él. Para que siga un evento que maneja iPass, no se lo pasa aquí: se lo agrega en{" "}
+            <Link href="/clientes" className="underline">
+              Clientes
+            </Link>{" "}
+            y se lo elige como cliente del evento.
+          </p>
         </div>
         <div data-tour="nuevo-organizador" className="flex flex-wrap justify-end gap-2">
           <ModalButton

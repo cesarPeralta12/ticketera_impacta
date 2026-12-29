@@ -4,29 +4,7 @@ import { useRef, useState } from "react";
 import { EVENT_IMAGE_MAX_BYTES, EVENT_IMAGE_MAX_SIDE, eventImageSrc, normalizeImageUrl } from "@ticketera/core";
 import { useReadOnly } from "@/components/read-only";
 import { uploadEventImageAction } from "@/lib/actions/event-images";
-
-/**
- * Achica la foto en el navegador (lado mayor EVENT_IMAGE_MAX_SIDE) y la pasa a JPG: entra bajo el tope del servidor
- * aunque venga directo de la cámara, y pierde los datos ocultos del archivo (como la ubicación donde se sacó).
- */
-async function shrinkImage(file: File): Promise<Blob> {
-  const bitmap = await createImageBitmap(file);
-  const scale = Math.min(1, EVENT_IMAGE_MAX_SIDE / Math.max(bitmap.width, bitmap.height));
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.round(bitmap.width * scale);
-  canvas.height = Math.round(bitmap.height * scale);
-  const ctx = canvas.getContext("2d")!;
-  // JPG no tiene transparencia: lo transparente de un PNG queda blanco (no negro).
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  bitmap.close();
-  for (const quality of [0.85, 0.72, 0.6]) {
-    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
-    if (blob && blob.size <= EVENT_IMAGE_MAX_BYTES) return blob;
-  }
-  throw new Error("La foto sigue siendo muy pesada.");
-}
+import { shrinkImage } from "@/lib/shrink-image";
 
 /**
  * Campo de imagen con vista previa: se pega el enlace de una foto o se sube un archivo (queda guardado en iPass y el
@@ -62,7 +40,7 @@ export function ImageUrlField({
     setUploading(true);
     try {
       const fd = new FormData();
-      fd.set("image", await shrinkImage(file), "foto.jpg");
+      fd.set("image", await shrinkImage(file, { maxSide: EVENT_IMAGE_MAX_SIDE, maxBytes: EVENT_IMAGE_MAX_BYTES }), "foto.jpg");
       const result = await uploadEventImageAction(fd);
       if ("error" in result) setUploadError(result.error);
       else {

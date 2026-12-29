@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { DEFAULT_TIMEZONE, MAX_PRINT_BATCH, PRINT_SALE_METHODS, isUploadedEventImage, normalizeImageUrl, parseSerialRange, parseSessionTimes, slugify, type PrintSaleMethod } from "@ticketera/core";
+import { DEFAULT_TIMEZONE, MAX_PRINT_BATCH, PRINT_SALE_METHODS, UPLOAD_MAX_BYTES, fileSizeLabel, isUploadedEventImage, normalizeImageUrl, parseSerialRange, parseSessionTimes, slugify, type PrintSaleMethod } from "@ticketera/core";
 import {
   DomainError,
   createEventWithinLimit,
@@ -163,7 +163,6 @@ export async function settleSellerAction(_prev: FormState, formData: FormData): 
 }
 
 const ART_TYPES = ["image/png", "image/jpeg"];
-const MAX_ART_BYTES = 3_000_000;
 
 /** Sube el arte de la entrada (PNG o JPG): se dibuja de fondo y encima van el QR, la serie y los datos. */
 export async function uploadTicketArtAction(_prev: FormState, formData: FormData): Promise<FormState> {
@@ -172,7 +171,7 @@ export async function uploadTicketArtAction(_prev: FormState, formData: FormData
   const name = String(formData.get("name") ?? "").trim() || "Diseño";
   if (!(file instanceof File) || file.size === 0) return { fieldErrors: { art: "Elige una imagen PNG o JPG." } };
   if (!ART_TYPES.includes(file.type)) return { fieldErrors: { art: "Solo PNG o JPG." } };
-  if (file.size > MAX_ART_BYTES) return { fieldErrors: { art: "La imagen supera 3 MB: expórtala más liviana." } };
+  if (file.size > UPLOAD_MAX_BYTES.ticketArt) return { fieldErrors: { art: `La imagen supera ${fileSizeLabel(UPLOAD_MAX_BYTES.ticketArt)}: expórtala más liviana.` } };
   const bytes = new Uint8Array(await file.arrayBuffer());
   // Firma del archivo: que de verdad sea un PNG o un JPG (no solo la extensión).
   const isPng = bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;

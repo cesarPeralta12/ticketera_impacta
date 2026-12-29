@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { sameName } from "@/lib/same-name";
 
 export type AccountOrg = { id: string; name: string; platform: boolean; nightlife: boolean };
 export type AccountClient = { id: string; name: string };
@@ -55,6 +56,8 @@ export function AccountFields({
   ];
   const [role, setRole] = useState<Role>("OPERATOR");
   const effectiveRole = roles.includes(role) ? role : "OPERATOR";
+  // La misma empresa puede ser organizador y cliente de iPass: el personal de un evento con cliente es de iPass.
+  const alsoClient = !org.platform && clients.some((c) => sameName(c.name, org.name));
 
   return (
     <>
@@ -82,8 +85,21 @@ export function AccountFields({
       </label>
       {chooseOrg && org.platform && OPERATION_ROLES.includes(effectiveRole) && (
         <p role="note" className="basis-full rounded-md bg-[var(--warn-soft)] px-3 py-2 text-sm text-[var(--warn)]">
-          Esta cuenta solo verá los eventos de <strong>iPass</strong>. Para un boliche u organizador (por ejemplo, para la
-          puerta o la barra de Forum Club), elige ese boliche en <strong>«Para»</strong>.
+          Esta cuenta trabajará los eventos que maneja <strong>iPass</strong>, también los que tienen un cliente puesto. Para un
+          boliche u organizador que tiene sus propios eventos (por ejemplo, la puerta o la barra de Forum Club), elígelo en{" "}
+          <strong>«Para»</strong>.
+        </p>
+      )}
+      {chooseOrg && !org.platform && OPERATION_ROLES.includes(effectiveRole) && (
+        <p role="note" className="basis-full rounded-md bg-[var(--warn-soft)] px-3 py-2 text-sm text-[var(--warn)]">
+          Esta cuenta solo verá los eventos creados dentro de <strong>{org.name}</strong>.
+          {alsoClient && (
+            <>
+              {" "}
+              Ojo: «{org.name}» también es cliente de iPass. Si va a trabajar un evento de iPass que dice «Cliente: {org.name}», elige{" "}
+              <strong>iPass</strong> en <strong>«Para»</strong>.
+            </>
+          )}
         </p>
       )}
       {org.platform && effectiveRole === "CLIENT" && (

@@ -134,14 +134,18 @@ export function clientAccessOpen(
 /** Horas que el espacio del cliente sigue abierto después de la última función. */
 export const CLIENT_ACCESS_HOURS_AFTER = 24;
 
-export async function defaultClientAccessUntil(eventId: string) {
+/**
+ * Hasta cuándo se propone abrir el espacio: 24 h después de la última función o, si ya pasó, 24 h desde ahora (con una
+ * fecha vencida quedaría cerrado aunque se guarde como abierto).
+ */
+export async function defaultClientAccessUntil(eventId: string, now = new Date()) {
   const last = await prisma.eventSession.findFirst({
     where: { eventId, cancelledAt: null },
     orderBy: { startsAt: "desc" },
     select: { startsAt: true, endsAt: true },
   });
-  const base = last?.endsAt ?? last?.startsAt ?? new Date();
-  return new Date(base.getTime() + CLIENT_ACCESS_HOURS_AFTER * 60 * 60_000);
+  const base = last?.endsAt ?? last?.startsAt ?? now;
+  return new Date(Math.max(base.getTime(), now.getTime()) + CLIENT_ACCESS_HOURS_AFTER * 60 * 60_000);
 }
 
 /** Una fila por entrada emitida: quién es, por qué canal, si ingresó, cuándo y por qué puerta. */

@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { parseGuestList } from "@ticketera/core";
+import { UPLOAD_MAX_BYTES, fileSizeLabel, parseGuestList } from "@ticketera/core";
 import { DomainError, cancelGuestTicket, issueGuestTickets, prisma } from "@ticketera/db";
 import { readSheet } from "read-excel-file/universal";
 import { formObject, intField, zodErrors, type FormState } from "@/lib/forms";
@@ -107,7 +107,7 @@ export async function addGuestsAction(_prev: FormState, formData: FormData): Pro
   let text = String(formData.get("list") ?? "");
   const file = formData.get("file");
   if (file instanceof File && file.size > 0) {
-    if (file.size > 2_000_000) return { fieldErrors: { file: "El archivo supera 2 MB." } };
+    if (file.size > UPLOAD_MAX_BYTES.guestList) return { fieldErrors: { file: `El archivo supera ${fileSizeLabel(UPLOAD_MAX_BYTES.guestList)}.` } };
     if (/\.xls$/i.test(file.name)) {
       return { fieldErrors: { file: "Es un Excel antiguo (.xls): en Excel usa Archivo → Guardar como → Libro de Excel (.xlsx)." } };
     }

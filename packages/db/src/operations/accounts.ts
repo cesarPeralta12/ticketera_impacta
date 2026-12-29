@@ -3,10 +3,10 @@
  * una cuenta de comprador nunca puede entrar al panel, ni al revés.
  */
 import bcrypt from "bcryptjs";
-import { MIN_PASSWORD_LENGTH, isValidDocument, normalizeDocument } from "@ticketera/core";
+import { MIN_PASSWORD_LENGTH, isValidDocument, normalizeDocument, randomCode } from "@ticketera/core";
 import type { StaffRole } from "../generated/prisma/client";
 import { prisma } from "../client";
-import { isUniqueViolation } from "./shared";
+import { DomainError, isUniqueViolation } from "./shared";
 
 const BCRYPT_COST = 11;
 export { MIN_PASSWORD_LENGTH };
@@ -177,4 +177,121 @@ export async function revokeAllSessions(kind: "staff" | "customer", id: string, 
     data: { revokedAt: new Date() },
   });
   return { devices: count };
+}
+
+/** Personal de operación: el único al que se le puede generar una contraseña temporal nueva para la lista de accesos. */
+export const OPERATION_STAFF_ROLES: StaffRole[] = ["OPERATOR", "CASHIER", "BAR", "PROMOTER"];
+/** Cuentas por lista: cifrar cada contraseña toma su tiempo y la petición no debe pasarse del límite del servidor. */
+export const MAX_ACCESS_LIST = 100;
+
+/**
+ * Cuentas que todavía entran con su contraseña temporal: las únicas que pueden ir en la lista de accesos. La contraseña
+ * que una persona ya eligió no se toca ni se puede ver (de todas se guarda solo el cifrado).
+ */
+export const pendingAccessWhere = {
+  role: { in: OPERATION_STAFF_ROLES },
+  user: { active: true, mustChangePassword: true },
+};
+
+/**
+ * Genera una contraseña temporal nueva para cada cuenta elegida y la devuelve esta única vez, para entregarla. La
+ * anterior deja de valer y se cierran sus sesiones. `organizationId` limita a esa organización (null = cualquiera,
+ * solo para iPass). Se saltan las cuentas que ya tienen contraseña propia.
+ */
+export async function renewTemporaryPasswords(input: { userIds: string[]; organizationId: string | null }) {
+  const userIds = [...new Set(input.userIds)];
+  if (userIds.length > MAX_ACCESS_LIST) throw new DomainError("INVALID_ITEMS", `Elige hasta ${MAX_ACCESS_LIST} cuentas por lista.`);
+  const members = await prisma.membership.findMany({
+    where: { userId: { in: userIds }, ...(input.organizationId ? { organizationId: input.organizationId } : {}), ...pendingAccessWhere },
+    orderBy: [{ organization: { name: "asc" } }, { createdAt: "asc" }],
+    select: { userId: true, role: true, organizationId: true, organization: { select: { name: true, isPlatform: true } }, user: { select: { name: true, email: true } } },
+  });
+  const renewed: { userId: string; name: string; email: string; role: StaffRole; organizationId: string; organizationName: string; password: string }[] = [];
+  for (const m of members) {
+    const password = randomCode(10).toLowerCase();
+    const passwordHash = await hashPassword(password);
+    const done = await prisma.$transaction(async (tx) => {
+      // Condicional: si justo ahora la persona eligió la suya, se respeta.
+      const { count } = await tx.staffUser.updateMany({
+        where: { id: m.userId, active: true, mustChangePassword: true },
+        data: { passwordHash, sessionVersion: { increment: 1 } },
+      });
+      if (count > 0) await tx.deviceToken.updateMany({ where: { userId: m.userId, revokedAt: null }, data: { revokedAt: new Date() } });
+      return count > 0;
+    });
+    if (!done) continue;
+    renewed.push({
+      userId: m.userId,
+      name: m.user.name,
+      email: m.user.email,
+      role: m.role,
+      organizationId: m.organizationId,
+      organizationName: m.organization.isPlatform ? "iPass" : m.organization.name,
+      password,
+    });
+  }
+  return renewed;
+}
+
+/** Roles que se pueden pasar de una organización a otra. Un promotor no: su código y su comisión son de la que lo creó. */
+export const MOVABLE_ROLES: StaffRole[] = ["OPERATOR", "CASHIER", "BAR"];
+
+/**
+ * Pasa una cuenta de operación a otra organización (por ejemplo, se creó para el organizador «Impacta Eventos» y el
+ * evento es de iPass). Pierde lo que tenía asignado, que es de la organización anterior, y se cierran sus sesiones. Solo
+ * si todavía no trabajó: lecturas, ventas y manillas quedan en la historia de quien las hizo.
+ */
+export async function moveStaffAccount(input: { userId: string; fromOrganizationId: string; toOrganizationId: string }) {
+  if (input.fromOrganizationId === input.toOrganizationId) throw new DomainError("INVALID_STATE", "La cuenta ya es de esa organización.");
+  const target = await prisma.organization.findUnique({ where: { id: input.toOrganizationId }, select: { id: true, name: true, isPlatform: true, status: true } });
+  if (!target || (!target.isPlatform && target.status !== "ACTIVE")) throw new DomainError("NOT_FOUND", "Elige una organización activa.");
+  try {
+    return await prisma.$transaction(async (tx) => {
+      const membership = await tx.membership.findUnique({
+        where: { organizationId_userId: { organizationId: input.fromOrganizationId, userId: input.userId } },
+        select: {
+          id: true,
+          role: true,
+          user: {
+            select: {
+              _count: {
+                select: {
+                  scans: true,
+                  issuedOrders: true,
+                  voidedOrders: true,
+                  consumptions: true,
+                  wristbandsLinked: true,
+                  wristbandsRevoked: true,
+                  printBatches: true,
+                  printedSales: true,
+                  settlements: true,
+                  importBatches: true,
+                  wristbandBatches: true,
+                  seatHolds: true,
+                },
+              },
+            },
+          },
+        },
+      });
+      if (!membership) throw new DomainError("NOT_FOUND", "Cuenta no encontrada.");
+      if (!MOVABLE_ROLES.includes(membership.role)) throw new DomainError("NOT_ALLOWED", "Solo se pueden pasar cuentas de portero, cajero o barra.");
+      if (Object.values(membership.user._count).some((n) => n > 0)) {
+        throw new DomainError("INVALID_STATE", "Esta cuenta ya tiene lecturas o ventas: para no mezclar su historial, crea una cuenta nueva.");
+      }
+      await tx.doorAssignment.deleteMany({ where: { userId: input.userId } });
+      await tx.salesAssignment.deleteMany({ where: { userId: input.userId } });
+      await tx.membership.update({
+        where: { id: membership.id },
+        // Como una cuenta nueva: vende solo lo que se le asigne. Sin esto, un cajero que vendía «todo» lo haría también allá.
+        data: { organizationId: target.id, clientId: null, ...(membership.role === "OPERATOR" ? {} : { salesScope: "ASSIGNED" as const }) },
+      });
+      await tx.staffUser.update({ where: { id: input.userId }, data: { sessionVersion: { increment: 1 } } });
+      await tx.deviceToken.updateMany({ where: { userId: input.userId, revokedAt: null }, data: { revokedAt: new Date() } });
+      return { role: membership.role, organizationName: target.isPlatform ? "iPass" : target.name };
+    });
+  } catch (error) {
+    if (isUniqueViolation(error)) throw new DomainError("DUPLICATE", "La cuenta ya pertenece a esa organización.");
+    throw error;
+  }
 }

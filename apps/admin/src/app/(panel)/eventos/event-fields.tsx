@@ -143,7 +143,7 @@ export function EventFields({
               ))}
             </select>
             <span className="text-xs font-normal text-[var(--ink-dim)]">
-              Sus cuentas podrán ver este evento mientras su espacio esté abierto.
+              Elegirlo no le muestra el evento todavía: después ábrele el acceso en «Espacio del cliente».
             </span>
           </label>
         )}

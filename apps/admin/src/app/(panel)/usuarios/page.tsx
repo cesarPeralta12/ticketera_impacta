@@ -1,14 +1,15 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { connection } from "next/server";
-import { MIN_PASSWORD_LENGTH, StaffRole, prisma } from "@ticketera/db";
+import { MAX_ACCESS_LIST, MIN_PASSWORD_LENGTH, OPERATION_STAFF_ROLES, StaffRole, pendingAccessWhere, prisma } from "@ticketera/db";
+import { AccessList } from "@/components/access-list";
 import { AccountFields } from "@/components/account-fields";
 import { ActionForm } from "@/components/action-form";
 import { FilterForm } from "@/components/filter-form";
 import { ModalButton } from "@/components/modal";
 import { PAGE_SIZE, Pager, pageFrom } from "@/components/pager";
 import { STAFF_ROLES } from "@/lib/account-scope";
-import { createStaffAction, toggleStaffActiveAction } from "@/lib/actions/users";
+import { accessListAction, createStaffAction, toggleStaffActiveAction } from "@/lib/actions/users";
 import { ROLE_LABEL } from "@/lib/labels";
 import { isGlobalView, requireAccountAdmin } from "@/lib/session";
 
@@ -39,7 +40,8 @@ export default async function UsersPage({ searchParams }: Props) {
   // iPass dentro de un organizador ("entró"): ve las de ese organizador. En su vista general: todas, o las de la organización elegida.
   const scopeOrgId = global ? (sp.org && organizations.some((o) => o.id === sp.org) ? sp.org : null) : staff.organization.id;
 
-  const [matching, clients] = await Promise.all([
+  const inScope = scopeOrgId ? { organizationId: scopeOrgId } : {};
+  const [matching, clients, pendingAccess, ownPassword] = await Promise.all([
     prisma.membership.findMany({
       where: {
         ...(scopeOrgId ? { organizationId: scopeOrgId } : {}),
@@ -59,6 +61,14 @@ export default async function UsersPage({ searchParams }: Props) {
       include: { user: true, client: { select: { name: true } }, organization: { select: { id: true, name: true, isPlatform: true, kind: true, selfManaged: true } } },
     }),
     prisma.client.findMany({ where: { organizationId: staff.organization.isPlatform ? staff.organization.id : "-" }, orderBy: { name: "asc" } }),
+    // Lista de accesos: las que todavía entran con contraseña temporal (y cuántas ya tienen la suya).
+    prisma.membership.findMany({
+      where: { ...inScope, ...pendingAccessWhere },
+      orderBy: [{ organization: { isPlatform: "desc" } }, { organization: { name: "asc" } }, { createdAt: "asc" }],
+      take: 1000,
+      select: { userId: true, role: true, organizationId: true, user: { select: { name: true, email: true } }, organization: { select: { name: true, isPlatform: true } } },
+    }),
+    prisma.membership.count({ where: { ...inScope, role: { in: OPERATION_STAFF_ROLES }, user: { active: true, mustChangePassword: false } } }),
   ]);
 
   // Agrupa por organización y pagina los grupos.
@@ -94,7 +104,26 @@ export default async function UsersPage({ searchParams }: Props) {
             La contraseña es temporal: la persona la cambia al entrar por primera vez.
           </p>
         </div>
-        <div data-tour="crear-cuenta">
+        <div data-tour="crear-cuenta" className="flex flex-wrap justify-end gap-2">
+          <ModalButton
+            label="Lista de accesos"
+            title="Lista de accesos"
+            description="Correos y contraseñas temporales para entregar al personal. Las contraseñas se guardan cifradas y no se pueden volver a ver: aquí se genera una nueva para cada cuenta que elijas y se descarga la lista."
+          >
+            <AccessList
+              accounts={pendingAccess.map((m) => ({
+                userId: m.userId,
+                name: m.user.name,
+                email: m.user.email,
+                role: ROLE_LABEL[m.role],
+                organizationId: m.organizationId,
+                organizationName: m.organization.isPlatform ? "iPass" : m.organization.name,
+              }))}
+              ownPassword={ownPassword}
+              max={MAX_ACCESS_LIST}
+              action={accessListAction}
+            />
+          </ModalButton>
           <ModalButton
             label="+ Crear cuenta"
             title="Crear cuenta"

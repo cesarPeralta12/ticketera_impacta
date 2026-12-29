@@ -3,14 +3,15 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { formatDateTime, utcToZonedInput } from "@ticketera/core";
-import { prisma } from "@ticketera/db";
+import { MOVABLE_ROLES, prisma } from "@ticketera/db";
 import { ActionForm } from "@/components/action-form";
 import { assignDoorAction, revokeDeviceAction, unassignDoorAction, updateDoorRedeemAction } from "@/lib/actions/door";
-import { revokeUserSessionsAction } from "@/lib/actions/users";
+import { moveAccountAction, revokeUserSessionsAction } from "@/lib/actions/users";
 import { DoorSessionPicker, type DoorPickSession } from "@/components/door-session-picker";
 import { SalesAccessCard } from "@/components/sales-access-card";
 import { ROLE_LABEL } from "@/lib/labels";
 import { accountOrganizationId, canManageRole } from "@/lib/account-scope";
+import { sameName } from "@/lib/same-name";
 import { requireAccountAdmin } from "@/lib/session";
 
 export const metadata: Metadata = { title: "Cuenta" };
@@ -19,6 +20,25 @@ const dayAgo = () => new Date(Date.now() - 24 * 60 * 60_000);
 /** La sesión del teléfono sigue abierta mientras su token de renovación valga (el de acceso es corto). */
 const sessionOpen = (d: { revokedAt: Date | null; expiresAt: Date; refreshExpiresAt: Date | null }) =>
   !d.revokedAt && (d.refreshExpiresAt ?? d.expiresAt) > new Date();
+
+/**
+ * Eventos próximos que iPass le opera a un cliente que se llama igual que este organizador. El personal de esos eventos
+ * es de iPass: una cuenta del organizador no los ve, aunque el nombre sea el mismo.
+ */
+async function platformEventsFor(organizationName: string) {
+  const clients = await prisma.client.findMany({
+    where: { organization: { isPlatform: true }, events: { some: {} } },
+    select: {
+      name: true,
+      events: {
+        where: { status: { not: "CANCELLED" }, sessions: { some: { cancelledAt: null, startsAt: { gte: dayAgo() } } } },
+        select: { title: true },
+        orderBy: { title: "asc" },
+      },
+    },
+  });
+  return clients.filter((c) => sameName(c.name, organizationName)).flatMap((c) => c.events.map((e) => e.title));
+}
 
 /** Un portero: qué funciones puede controlar con la app y qué teléfonos tienen su sesión abierta. */
 export default async function OperatorPage({ params }: { params: Promise<{ userId: string }> }) {
@@ -35,8 +55,10 @@ export default async function OperatorPage({ params }: { params: Promise<{ userI
   });
   if (!member || !canManageRole(staff, member.role)) notFound();
   const isOperator = member.role === "OPERATOR";
+  // Pasar la cuenta a otra organización: solo iPass, y solo el personal de operación.
+  const canMove = staff.platform && MOVABLE_ROLES.includes(member.role);
 
-  const [assignments, sessions, devices] = await Promise.all([
+  const [assignments, sessions, devices, organizations, platformEvents] = await Promise.all([
     prisma.doorAssignment.findMany({
       where: { userId, session: { event: { organizationId } } },
       orderBy: { session: { startsAt: "asc" } },
@@ -57,7 +79,16 @@ export default async function OperatorPage({ params }: { params: Promise<{ userI
       },
     }),
     prisma.deviceToken.findMany({ where: { userId }, orderBy: { lastSeenAt: "desc" }, take: 20 }),
+    canMove
+      ? prisma.organization.findMany({
+          where: { id: { not: organizationId }, OR: [{ isPlatform: true }, { status: "ACTIVE" }] },
+          orderBy: [{ isPlatform: "desc" }, { name: "asc" }],
+          select: { id: true, name: true, isPlatform: true },
+        })
+      : [],
+    canMove && !member.organization.isPlatform ? platformEventsFor(member.organization.name) : [],
   ]);
+  const platformOrg = organizations.find((o) => o.isPlatform);
 
   const assignedGate = new Map(assignments.map((a) => [a.sessionId, a.accessPoint?.name ?? null]));
   // Varios recintos tienen una "Puerta principal": cada función lleva solo las puertas de su recinto.
@@ -90,10 +121,29 @@ export default async function OperatorPage({ params }: { params: Promise<{ userI
 
       {member.organization.isPlatform && ["OPERATOR", "CASHIER", "BAR", "PROMOTER"].includes(member.role) && (
         <p role="note" className="rounded-md bg-[var(--surface-2)] px-4 py-3 text-sm text-[var(--ink-muted)]">
-          Esta cuenta es <strong>de iPass</strong>: solo se le pueden asignar eventos de iPass. Para que trabaje en un boliche u
-          organizador (Forum Club, Lounge 360…), créale una cuenta <strong>para ese boliche</strong>: Usuarios → Crear cuenta →
-          «Para».
+          Esta cuenta es <strong>de iPass</strong>: se le asignan los eventos de iPass, también los que tienen un cliente puesto. Para que
+          trabaje en un boliche u organizador (Forum Club, Lounge 360…), créale una cuenta <strong>para ese boliche</strong>: Usuarios →
+          Crear cuenta → «Para».
         </p>
+      )}
+
+      {platformOrg && platformEvents.length > 0 && (
+        <div role="note" className="space-y-3 rounded-md bg-[var(--warn-soft)] px-4 py-3 text-sm text-[var(--warn)]">
+          <p>
+            <strong>{member.organization.name}</strong> es también un cliente de iPass, y{" "}
+            {platformEvents.length === 1 ? "este evento suyo lo maneja" : "estos eventos suyos los maneja"} iPass:{" "}
+            <strong>{platformEvents.slice(0, 5).join(", ")}</strong>
+            {platformEvents.length > 5 && ` y ${platformEvents.length - 5} más`}. Esta cuenta es del organizador, por eso ahí no{" "}
+            {platformEvents.length === 1 ? "le sale. Si lo va a trabajar" : "le salen. Si los va a trabajar"}, pásala a iPass y asígnale la función.
+          </p>
+          <ActionForm action={moveAccountAction} confirm="¿Pasar esta cuenta a iPass? Pierde lo que tenía asignado en el organizador y tendrá que volver a iniciar sesión.">
+            <input type="hidden" name="userId" value={userId} />
+            <input type="hidden" name="organizationId" value={platformOrg.id} />
+            <button type="submit" className="btn">
+              Pasar esta cuenta a iPass
+            </button>
+          </ActionForm>
+        </div>
       )}
 
       {isOperator && (
@@ -169,6 +219,39 @@ export default async function OperatorPage({ params }: { params: Promise<{ userI
           Solo las cuentas de <strong>{ROLE_LABEL.OPERATOR}</strong> usan asignaciones. Los dueños y administradores ven
           todas las funciones próximas en la app.
         </p>
+      )}
+
+      {canMove && organizations.length > 0 && (
+        <section className="card p-6">
+          <h2 className="eyebrow mb-1">De quién es esta cuenta</h2>
+          <p className="mb-4 text-sm text-[var(--ink-muted)]">
+            Ahora es de <strong>{member.organization.isPlatform ? "iPass" : member.organization.name}</strong>, y solo trabaja sus eventos. Si se
+            creó en el lugar equivocado, pásala: conserva su correo y su contraseña, pierde lo que tenía asignado y vuelve a iniciar sesión.
+          </p>
+          <ActionForm
+            action={moveAccountAction}
+            confirm="¿Pasar la cuenta a esa organización? Pierde lo que tenía asignado y tendrá que volver a iniciar sesión."
+            className="flex flex-wrap items-end gap-3"
+          >
+            <input type="hidden" name="userId" value={userId} />
+            <label className="label">
+              Pasar a
+              <select key={organizationId} name="organizationId" required defaultValue="" className="field min-w-52">
+                <option value="" disabled>
+                  Elige
+                </option>
+                {organizations.map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {o.isPlatform ? "iPass (cuentas propias)" : o.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button type="submit" className="btn">
+              Pasar la cuenta
+            </button>
+          </ActionForm>
+        </section>
       )}
 
       <section className="card p-6">
