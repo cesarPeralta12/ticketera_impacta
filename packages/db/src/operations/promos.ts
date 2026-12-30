@@ -17,8 +17,9 @@ import {
   type PromoLine,
 } from "@ticketera/core";
 import { prisma } from "../client";
-import type { PromoCode, PromoDiscountType } from "../generated/prisma/client";
+import type { Prisma, PromoCode, PromoDiscountType } from "../generated/prisma/client";
 import { DomainError, audit, isUniqueViolation, type Db, type Tx } from "./shared";
+import { teamEventWhere } from "./team";
 
 const COUNTED = (now: Date) => ({
   OR: [
@@ -152,13 +153,21 @@ export type PromoInput = {
 };
 
 /**
- * Resuelve el promotor de un código: tiene que ser una cuenta de promotor activa de la organización. Con cuenta, la
- * comisión sale de su asignación por evento (no del código), así que no se guarda un porcentaje aparte.
+ * Resuelve el promotor de un código: tiene que ser una cuenta de promotor activa de la organización o, si el código es de
+ * un solo evento, del equipo del cliente y con ese evento asignado. Con cuenta, la comisión sale de su asignación por
+ * evento (no del código), así que no se guarda un porcentaje aparte.
  */
-async function resolvePromoter(organizationId: string, promoterId: string) {
+async function resolvePromoter(organizationId: string, promoterId: string, eventId: string | null) {
   // (Misma consulta que findPromoter; no se importa de promoters.ts porque ese módulo ya depende de este.)
   const promoter = await prisma.staffUser.findFirst({
-    where: { id: promoterId, active: true, memberships: { some: { organizationId, role: "PROMOTER" } } },
+    where: {
+      id: promoterId,
+      active: true,
+      OR: [
+        { memberships: { some: { organizationId, role: "PROMOTER" } } },
+        ...(eventId ? [{ memberships: { some: { role: "PROMOTER" as const } }, promoterEvents: { some: { eventId, event: { organizationId } } } }] : []),
+      ],
+    },
     select: { id: true, name: true },
   });
   if (!promoter) throw new DomainError("PROMO_INVALID", "Ese promotor no existe o no tiene cuenta activa: elige una cuenta de la lista.");
@@ -193,7 +202,7 @@ export async function createPromoCode(organizationId: string, input: PromoInput,
     const event = await prisma.event.findFirst({ where: { id: input.eventId, organizationId }, select: { id: true } });
     if (!event) throw new DomainError("NOT_FOUND", "Evento no encontrado.");
   }
-  const promoter = input.promoterId ? await resolvePromoter(organizationId, input.promoterId) : null;
+  const promoter = input.promoterId ? await resolvePromoter(organizationId, input.promoterId, input.eventId ?? null) : null;
   try {
     const promo = await prisma.promoCode.create({
       data: {
@@ -237,7 +246,7 @@ export async function updatePromoCode(
   checkInput({ ...input, code: promo.code, discountType: promo.discountType, discountValue: promo.discountValue });
   // promoterId: una cuenta la liga; null la quita (el código queda sin promotor). Un código antiguo con solo nombre
   // y sin cuenta conserva su nombre hasta que se le elija una cuenta.
-  const promoter = input.promoterId ? await resolvePromoter(organizationId, input.promoterId) : null;
+  const promoter = input.promoterId ? await resolvePromoter(organizationId, input.promoterId, promo.eventId) : null;
   const legacyName = !promo.promoterId && !promoter;
   const updated = await prisma.promoCode.update({
     where: { id: promo.id },
@@ -288,9 +297,15 @@ async function promoStats(promoIds: string[], now: Date) {
 export type PromoRow = Awaited<ReturnType<typeof listPromoCodes>>[number];
 
 /** Códigos de una organización con sus números. `commission` = comisión del promotor sobre lo vendido (pagado). */
-export async function listPromoCodes(organizationId: string, now = new Date()) {
+export const listPromoCodes = (organizationId: string, now = new Date()) => promoRows({ organizationId }, now);
+
+/** Los códigos de un promotor: los de su organización y los que le dieron para un evento que iPass le opera. */
+export const listPromoterCodes = (organizationId: string, promoterId: string, now = new Date()) =>
+  promoRows({ promoterId, OR: [{ organizationId }, { event: teamEventWhere(organizationId) }] }, now);
+
+async function promoRows(where: Prisma.PromoCodeWhereInput, now: Date) {
   const promos = await prisma.promoCode.findMany({
-    where: { organizationId },
+    where,
     orderBy: [{ active: "desc" }, { createdAt: "desc" }],
     include: { event: { select: { title: true } } },
   });

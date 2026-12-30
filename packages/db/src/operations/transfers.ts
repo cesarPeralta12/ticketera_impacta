@@ -9,9 +9,10 @@
  * Mientras la oferta esté pendiente, la entrada sigue siendo del titular y puede usarla: si ingresa antes
  * de que la acepten, la oferta ya no se puede aceptar.
  */
-import { consumptionLeft, entranceText, gateInfo, isValidDocument, MAX_TRANSFER_REQUESTS_PER_HOUR, normalizeDocument, offerExpiry, randomCode, tableLabel, transferBlockReason, transferDeadline, whenWhere, type WhenWhereInput } from "@ticketera/core";
+import { consumptionLeft, entranceText, gateInfo, isValidDocument, MAX_TRANSFER_REQUESTS_PER_HOUR, normalizeDocument, offerExpiry, pickTicketBackground, randomCode, tableLabel, transferBlockReason, transferDeadline, whenWhere, type TicketBackground, type WhenWhereInput } from "@ticketera/core";
 import { prisma } from "../client";
 import { DomainError, audit } from "./shared";
+import { ticketBackgroundSelect } from "./ticket-backgrounds";
 
 const eventInclude = {
   session: {
@@ -19,6 +20,7 @@ const eventInclude = {
       event: {
         select: {
           title: true,
+          ticketBackgrounds: { select: ticketBackgroundSelect },
           transfersEnabled: true,
           category: true,
           minAge: true,
@@ -55,6 +57,7 @@ const eventInclude = {
 /** Datos del evento y de la entrada que se muestran en las pantallas y correos de una transferencia. */
 function describe(ticket: {
   code: string;
+  issuedAt: Date;
   ticketType: {
     name: string;
     accessMethods: ("QR" | "BARCODE" | "NFC")[];
@@ -69,7 +72,7 @@ function describe(ticket: {
   credit?: { tableNumber: number | null; amount: number; spent: number; currency: string; seat?: { label: string } | null } | null;
   session: WhenWhereInput["session"] & {
     startsAt: Date;
-    event: WhenWhereInput["event"] & { title: string };
+    event: WhenWhereInput["event"] & { title: string; ticketBackgrounds: TicketBackground[] };
     venue: WhenWhereInput["venue"] & {
       accessPoints: { name: string; direction?: "IN" | "OUT" | "BOTH"; zoneId?: string | null; sections: { id: string }[] }[];
     };
@@ -78,6 +81,8 @@ function describe(ticket: {
   return {
     code: ticket.code,
     typeName: ticket.ticketType.name,
+    /** Imagen de fondo que el organizador puso a esta entrada (null = la entrada de siempre). */
+    background: pickTicketBackground(ticket.session.event.ticketBackgrounds, { sectionId: ticket.ticketType.sectionId, issuedAt: ticket.issuedAt }),
     /** Ingresos que permite (1 = sin reingreso, 0 = sin límite). */
     maxEntries: ticket.ticketType.maxEntries,
     accessMethods: ticket.ticketType.accessMethods,

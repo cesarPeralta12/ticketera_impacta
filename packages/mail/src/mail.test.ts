@@ -44,6 +44,15 @@ describe("correo", () => {
     expect(saved).not.toContain("cid:qr-1");
   });
 
+  it("la entrada con fondo del organizador lo lleva arriba de su tarjeta; las demás quedan igual", () => {
+    const base = { to: "ana@prueba.test", buyerName: "Ana Rojas", eventTitle: "Fiesta", startsAt: new Date("2026-11-12T20:00:00Z"), timezone: "America/La_Paz", venueName: "Arena 26", orderUrl: "http://localhost:3000/orden/ABC123" };
+    const plain = { code: "K7Q3MXPA2B", typeName: "General", seat: null, qrPng: Buffer.from("png") };
+    const email = ticketsMessage({ ...base, tickets: [{ ...plain, backgroundUrl: "https://ejemplo.com/imagenes/entrada/abc" }, plain] });
+    expect(email.html.match(/url\('https:\/\/ejemplo\.com\/imagenes\/entrada\/abc'\)/g)).toHaveLength(1);
+    expect(email.html).toContain("cid:qr-2");
+    expect(ticketsMessage({ ...base, tickets: [plain] }).html).not.toContain("background=");
+  });
+
   it("una mesa lleva su QR de consumo: imagen aparte, monto y aviso de un solo uso", () => {
     const email = ticketsMessage({
       to: "ana@prueba.test",

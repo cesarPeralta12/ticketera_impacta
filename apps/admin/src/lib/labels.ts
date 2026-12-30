@@ -32,6 +32,8 @@ export const MODE_LABEL = { TICKETING: "Venta de entradas", GUEST_LIST: "Lista d
 
 /** Distintivo de un evento de control (privado, solo iPass): se ve en la lista y en la página del evento. */
 export const CONTROL_BADGE = "bg-[var(--ink)] text-[var(--surface)]";
+/** Distintivo de un evento conectado con el sistema cashless. */
+export const CASHLESS_BADGE = "bg-[var(--info-soft)] text-[var(--info)]";
 
 /**
  * Por qué un evento publicado no se ve en la web, o null si se ve. El evento no vence: vencen sus funciones. La web

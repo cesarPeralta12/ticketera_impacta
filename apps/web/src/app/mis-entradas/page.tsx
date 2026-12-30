@@ -16,10 +16,12 @@ import {
   reentryText,
   signTicketPayload,
   signVoucherPayload,
+  ticketBackgroundPath,
   usedTicketText,
   utcToZonedInput,
 } from "@ticketera/core";
 import { listCustomerTickets, listCustomerVouchers, listTransfers, requireEnv } from "@ticketera/db";
+import { TicketFace, qrBoxClass, ticketActionsClass, ticketCardClass } from "@/components/ticket-face";
 import { DownloadTicketButton } from "@/components/ticket-image";
 import { auth } from "@/lib/auth";
 import { acceptTransferAction, cancelTransferAction, declineTransferAction } from "./actions";
@@ -123,7 +125,7 @@ export default async function MyTicketsPage({ searchParams }: Props) {
       }),
     ),
   ]);
-  const dynamicCodes = upcoming.flatMap((n) => n.entries).filter((t) => t.qrMode === "DYNAMIC" && t.status === "VALID").map((t) => t.code);
+  const dynamic = upcoming.flatMap((n) => n.entries).filter((t) => t.qrMode === "DYNAMIC" && t.status === "VALID");
 
   return (
     <main className="mx-auto w-full max-w-3xl space-y-8 px-6 py-12">
@@ -143,7 +145,13 @@ export default async function MyTicketsPage({ searchParams }: Props) {
         </p>
       )}
 
-      {dynamicCodes.length > 0 && <OfflineReady userId={session.user.id} codes={dynamicCodes} />}
+      {dynamic.length > 0 && (
+        <OfflineReady
+          userId={session.user.id}
+          codes={dynamic.map((t) => t.code)}
+          images={[...new Set(dynamic.flatMap((t) => (t.background ? [ticketBackgroundPath(t.background.id)] : [])))]}
+        />
+      )}
 
       {transfers.incoming.length > 0 && (
         <section className="space-y-3">
@@ -266,25 +274,26 @@ export default async function MyTicketsPage({ searchParams }: Props) {
                         const art = entryQr.get(t.id) ?? { qr: null, barcode: null };
                         const ownsVoucher = vouchers.some((v) => v.id === t.creditId);
                         return (
-                          <li key={t.id} className="rounded-2xl bg-[#F5F6F8] p-5 text-center text-[#192438]">
-                            <p className="text-xs uppercase tracking-wide text-[#60718B]">{t.receivedByTransfer ? "Recibida por transferencia" : "Entrada"}</p>
+                          <li key={t.id} className={ticketCardClass(t.background)}>
+                            <TicketFace background={t.background}>
+                            <p className="text-xs uppercase tracking-wide text-[var(--t-muted)]">{t.receivedByTransfer ? "Recibida por transferencia" : "Entrada"}</p>
                             <p className="font-display text-xl">{t.eventTitle}</p>
-                            <p className="text-xs text-[#60718B]">
+                            <p className="text-xs text-[var(--t-muted)]">
                               {formatDateTime(t.startsAt, t.timezone)} · {t.venueName}
                             </p>
                             {(t.whenWhere.when.doors || t.whenWhere.when.end) && (
-                              <p className="text-xs text-[#60718B]">{[t.whenWhere.when.doors, t.whenWhere.when.lastEntry, t.whenWhere.when.end].filter(Boolean).join(" · ")}</p>
+                              <p className="text-xs text-[var(--t-muted)]">{[t.whenWhere.when.doors, t.whenWhere.when.lastEntry, t.whenWhere.when.end].filter(Boolean).join(" · ")}</p>
                             )}
-                            {t.whenWhere.conditions.length > 0 && <p className="text-xs font-semibold text-[#B77900]">{t.whenWhere.conditions.slice(0, 2).join(" · ")}</p>}
+                            {t.whenWhere.conditions.length > 0 && <p className="text-xs font-semibold text-[var(--t-amber)]">{t.whenWhere.conditions.slice(0, 2).join(" · ")}</p>}
                             {t.whenWhere.place.mapUrl && (
-                              <a href={t.whenWhere.place.mapUrl} target="_blank" rel="noopener noreferrer" className="text-xs font-semibold text-[#16846C] underline">
+                              <a href={t.whenWhere.place.mapUrl} target="_blank" rel="noopener noreferrer" className="text-xs font-semibold text-[var(--t-green)] underline">
                                 Cómo llegar
                               </a>
                             )}
                             <p className="mt-1 font-semibold">{t.typeName}</p>
                             {t.seat && <p className="text-sm font-semibold">{t.seat}</p>}
-                            {t.entrance && <p className="mt-1 text-sm font-bold text-[#16846C]">{t.entrance}</p>}
-                            {t.entryUntil && t.status === "VALID" && <p className="mt-1 text-sm font-bold text-[#B77900]">Válida para entrar hasta las {formatClock(t.entryUntil, t.timezone)}</p>}
+                            {t.entrance && <p className="mt-1 text-sm font-bold text-[var(--t-green)]">{t.entrance}</p>}
+                            {t.entryUntil && t.status === "VALID" && <p className="mt-1 text-sm font-bold text-[var(--t-amber)]">Válida para entrar hasta las {formatClock(t.entryUntil, t.timezone)}</p>}
                             {t.consumption && (
                               <p className="mx-auto mt-2 w-fit rounded-full bg-[#192438] px-3 py-1 text-xs font-semibold text-[#F5B700]">
                                 Consumo {t.consumption.shared ? "de la mesa" : "incluido"}: {formatMoney(t.consumption.amount, t.consumption.currency)}
@@ -296,19 +305,21 @@ export default async function MyTicketsPage({ searchParams }: Props) {
                                 <Link href={`/entrada/${t.code}`} className="btn-accent inline-block">
                                   Abrir entrada (QR dinámico)
                                 </Link>
-                                <p className="mt-2 text-xs text-[#60718B]">El QR cambia cada 30 segundos y funciona sin internet. No sirve una captura.</p>
+                                <p className="mt-2 text-xs text-[var(--t-muted)]">El QR cambia cada 30 segundos y funciona sin internet. No sirve una captura.</p>
                               </div>
                             )}
                             {/* Siempre nítido: con reingreso, una entrada ya leída se vuelve a leer al salir y al volver. */}
-                            {art.qr && <div className="mx-auto my-3 w-44" dangerouslySetInnerHTML={{ __html: art.qr }} />}
+                            {art.qr && <div className={`mx-auto my-3 w-44 ${qrBoxClass(t.background)}`} dangerouslySetInnerHTML={{ __html: art.qr }} />}
                             {art.barcode && (
                               <div className="mx-auto my-3 w-full max-w-60 overflow-hidden rounded-md bg-white [&>svg]:h-auto [&>svg]:w-full" dangerouslySetInnerHTML={{ __html: art.barcode }} />
                             )}
                             {t.accessMethods.includes("NFC") && (
-                              <p className="my-2 text-xs font-semibold text-[#60718B]">{art.qr || art.barcode ? "También se lee por NFC." : "Se lee por NFC: acércala al lector."}</p>
+                              <p className="my-2 text-xs font-semibold text-[var(--t-muted)]">{art.qr || art.barcode ? "También se lee por NFC." : "Se lee por NFC: acércala al lector."}</p>
                             )}
                             <p className="font-mono text-sm tracking-wider">{formatCode(t.code)}</p>
-                            {t.status === "USED" && <p className="mt-1 text-xs font-semibold text-[#60718B]">{usedTicketText(t.maxEntries)}</p>}
+                            {t.status === "USED" && <p className="mt-1 text-xs font-semibold text-[var(--t-muted)]">{usedTicketText(t.maxEntries)}</p>}
+                            </TicketFace>
+                            <div className={ticketActionsClass(t.background)}>
                             {(art.qr || art.barcode) && canDownloadTicketImage({ status: t.status, qrMode: t.qrMode, accessMethods: t.accessMethods, maxEntries: t.maxEntries }) && (
                               <DownloadTicketButton
                                 ticket={{
@@ -319,6 +330,7 @@ export default async function MyTicketsPage({ searchParams }: Props) {
                                   holder: t.holderName,
                                   typeName: t.typeName,
                                   lines: [t.entrance, t.seat, t.entryUntil ? `Válida para entrar hasta las ${formatClock(t.entryUntil, t.timezone)}` : null, reentryText(t.maxEntries)].filter((l): l is string => Boolean(l)),
+                                  background: t.background,
                                   qrSvg: art.qr,
                                   barcodeSvg: art.barcode,
                                   consumptionNote: t.consumption ? `Consumo ${t.consumption.shared ? "de la mesa" : "incluido"} ${formatMoney(t.consumption.amount, t.consumption.currency)} · el QR de consumo va aparte` : null,
@@ -348,6 +360,7 @@ export default async function MyTicketsPage({ searchParams }: Props) {
                                 </details>
                               )
                             ) : null}
+                            </div>
                           </li>
                         );
                       })}

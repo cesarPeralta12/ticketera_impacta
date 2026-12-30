@@ -1,5 +1,5 @@
 import QRCode from "qrcode";
-import { entranceText, formatMoney, gateInfo, signTicketPayload, signVoucherPayload, tableLabel, TRANSFER_OFFER_HOURS, whenWhere, zonesText, type WhenWhere } from "@ticketera/core";
+import { entranceText, formatMoney, gateInfo, pickTicketBackground, signTicketPayload, signVoucherPayload, tableLabel, ticketBackgroundPath, TRANSFER_OFFER_HOURS, whenWhere, zonesText, type TicketBackground, type WhenWhere } from "@ticketera/core";
 import {
   RESET_PASSWORD_MINUTES,
   VERIFY_EMAIL_HOURS,
@@ -19,6 +19,7 @@ import {
 } from "@ticketera/mail";
 
 const baseUrl = () => requireEnv("WEB_URL").replace(/\/$/, "");
+const backgroundUrl = (background: { id: string } | null) => (background ? `${baseUrl()}${ticketBackgroundPath(background.id)}` : null);
 
 /**
  * Envía (o reenvía) el correo para confirmar el email. `next`: a dónde vuelve después de confirmar (por ejemplo, la
@@ -82,6 +83,7 @@ export async function sendTicketsEmail(orderCode: string): Promise<boolean> {
         // y una de QR dinámico se abre en el sitio (una imagen en el correo sería una foto fija).
         dynamicUrl: t.ticketType.qrMode === "DYNAMIC" ? `${baseUrl()}/entrada/${t.code}` : null,
         maxEntries: t.ticketType.maxEntries,
+        backgroundUrl: backgroundUrl(pickTicketBackground(session.event.ticketBackgrounds, { sectionId: t.ticketType.sectionId, issuedAt: t.issuedAt })),
         qrPng: t.ticketType.qrMode !== "DYNAMIC" && t.ticketType.accessMethods.includes("QR")
           ? await QRCode.toBuffer(await signTicketPayload(t.code, secret), { type: "png", margin: 1, width: 400, errorCorrectionLevel: "M" })
           : null,
@@ -132,6 +134,8 @@ type TransferTicket = {
   whenWhere?: WhenWhere;
   /** Ingresos que permite (1 = sin reingreso, 0 = sin límite). */
   maxEntries?: number;
+  /** Fondo que el organizador puso a esta entrada. */
+  background: TicketBackground | null;
 };
 
 /** Avisa a la persona a quien le ofrecieron una entrada. */
@@ -186,6 +190,7 @@ export async function sendTransferAcceptedEmails(done: {
           qrPng,
           dynamicUrl: dynamic ? `${baseUrl()}/entrada/${done.ticket.code}` : null,
           maxEntries: done.ticket.maxEntries,
+          backgroundUrl: backgroundUrl(done.ticket.background),
         },
       ],
     }),

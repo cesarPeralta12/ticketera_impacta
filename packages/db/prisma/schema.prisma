@@ -431,6 +431,7 @@ model Section {
   seats        Seat[]
   ticketTypes  TicketType[]
   accessPoints AccessPoint[]
+  backgrounds  TicketBackground[]
 
   @@unique([venueId, name])
 }
@@ -532,6 +533,7 @@ model Event {
   promoters           PromoterAssignment[]
   promoAssets         EventPromoAsset[]
   ticketArts          TicketArt[]
+  ticketBackgrounds   TicketBackground[]
   salesAssignments    SalesAssignment[]
   createdAt           DateTime             @default(now())
   updatedAt           DateTime             @updatedAt
@@ -1439,6 +1441,28 @@ model TicketArt {
   batches      PrintBatch[]
 
   @@index([organizationId])
+  @@index([eventId])
+}
+
+/// Fondo de la entrada digital (la que el comprador ve en la web, descarga y recibe por correo). El de las impresas es
+/// TicketArt. Al cambiarlo se crea otro: su dirección en la web nunca cambia de imagen. Puede haber varios de la misma
+/// sección si se cambió «solo para las nuevas»: cada entrada usa el que valía cuando se emitió.
+model TicketBackground {
+  id        String   @id @default(cuid())
+  eventId   String
+  /// Sección a la que va. Null: todas las entradas del evento que no tengan uno propio.
+  sectionId String?
+  mimeType  String
+  width     Int
+  height    Int
+  data      Bytes
+  /// Desde qué emisión vale. Null: para todas, también las ya vendidas.
+  validFrom DateTime?
+  createdAt DateTime  @default(now())
+
+  event   Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  section Section? @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+
   @@index([eventId])
 }
 

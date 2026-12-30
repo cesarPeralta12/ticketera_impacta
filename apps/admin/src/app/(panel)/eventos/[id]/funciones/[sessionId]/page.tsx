@@ -52,6 +52,7 @@ import { setPhaseStartAction } from "@/lib/actions/phases";
 import { PhasesForm } from "@/components/phases-form";
 import { SessionSellersCard } from "@/components/session-sellers-card";
 import { ProgramEditor } from "@/components/program-editor";
+import { DesignCard } from "./design-card";
 import { PrintedCard } from "./printed-card";
 import { ControlSessionView } from "./control-view";
 import { SessionTimesFields } from "@/components/session-times-fields";
@@ -76,6 +77,7 @@ const TABS = [
   { key: "precios", label: "Precios" },
   { key: "horarios", label: "Horarios y programa" },
   { key: "impresas", label: "Impresas" },
+  { key: "diseno", label: "Diseño" },
   { key: "mas", label: "Más opciones" },
 ] as const;
 type Tab = (typeof TABS)[number]["key"];
@@ -738,6 +740,8 @@ export default async function SessionPage({ params, searchParams }: Props) {
       )}
 
       {tab === "impresas" && !guestList && <PrintedCard session={session} />}
+
+      {tab === "diseno" && <DesignCard session={session} />}
 
       {tab === "mas" && (
         <div className="grid items-start gap-6 lg:grid-cols-2">

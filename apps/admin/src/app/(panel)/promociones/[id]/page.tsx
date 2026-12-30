@@ -30,6 +30,8 @@ export default async function PromoDetailPage({ params }: Props) {
   const [detail, promoterAccounts] = await Promise.all([getPromoDetail(staff.organization.id, id, now), listPromoterAccounts(staff.organization.id)]);
   if (!detail) notFound();
   const { promo, stats, redemptions } = detail;
+  // Puede ser un promotor del equipo del cliente: no está en la lista, y sin él «Guardar» lo quitaría del código.
+  const outsider = promo.promoterId && !promoterAccounts.some((a) => a.id === promo.promoterId) ? { id: promo.promoterId, name: promo.promoterName } : null;
   const money = (c: number) => formatMoney(c, staff.organization.currency);
   const state = promoState(stats, now);
 
@@ -104,6 +106,7 @@ export default async function PromoDetailPage({ params }: Props) {
             Promotor / RRPP
             <select name="promoterId" defaultValue={promo.promoterId ?? ""} className="field">
               <option value="">{promo.promoterName && !promo.promoterId ? `Sin cuenta (queda «${promo.promoterName}»)` : "Sin promotor"}</option>
+              {outsider && <option value={outsider.id}>{outsider.name}</option>}
               {promoterAccounts.map((a) => (
                 <option key={a.id} value={a.id}>
                   {a.name} · {a.email}

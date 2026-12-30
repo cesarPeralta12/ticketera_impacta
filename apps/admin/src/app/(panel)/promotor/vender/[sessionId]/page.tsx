@@ -40,10 +40,11 @@ export default async function PromoterSellPage({ params }: { params: Promise<{ s
   const rule = session.event.promoters[0]!;
   const money = (c: number) => formatMoney(c, staff.organization.currency);
 
-  // Su código personal (sin descuento) y sus ofertas: los códigos con descuento que iPass le dio, vigentes y de este evento.
+  // Su código personal (sin descuento) y sus ofertas: los códigos con descuento que le dieron, vigentes y de este evento (que
+  // puede ser de iPass, aunque él sea del equipo del cliente).
   const now = new Date();
   const myCodes = await prisma.promoCode.findMany({
-    where: { organizationId: staff.organization.id, promoterId: staff.id, active: true, OR: [{ eventId: null }, { eventId: session.eventId }] },
+    where: { promoterId: staff.id, active: true, OR: [{ organizationId: staff.organization.id, eventId: null }, { eventId: session.eventId }] },
     orderBy: { createdAt: "asc" },
   });
   // Si todavía no tiene su código personal (cuentas anteriores a esta pantalla), se le crea ahora.

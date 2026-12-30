@@ -2,6 +2,7 @@
  *
  * - /entrada/*  → red primero; si no hay internet, la última copia guardada (la página solo describe la entrada;
  *   la llave y el QR los maneja el celular, no se guardan aquí).
+ * - /imagenes/entrada/* → el fondo de la entrada, de caché primero (cada fondo tiene su dirección y nunca cambia).
  * - /_next/static/* → archivos de la aplicación, de caché primero (cambian de nombre en cada versión).
  * Nada más se intercepta: la API, el login y las compras siempre van a la red.
  */
@@ -37,7 +38,7 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith("/entrada/")) event.respondWith(networkFirst(request));
-  else if (url.pathname.startsWith("/_next/static/")) event.respondWith(cacheFirst(request));
+  else if (url.pathname.startsWith("/_next/static/") || url.pathname.startsWith("/imagenes/entrada/")) event.respondWith(cacheFirst(request));
 });
 
 // Al cerrar sesión la página pide borrar todo lo guardado.

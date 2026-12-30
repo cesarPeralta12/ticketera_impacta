@@ -10,8 +10,8 @@ import { getBarNights } from "../src/operations/bar";
 import { canControlSession, getDoorAssignments, startDeviceSession } from "../src/operations/mobile";
 import { canRedeemSession } from "../src/operations/nfc-redeem";
 import { createOrganizer } from "../src/operations/organizations";
-import { SIMULATED_PROVIDER, assignPromoter, promoterEvents, sellAsPromoter } from "../src/operations/promoters";
-import { createPromoCode, previewPromo } from "../src/operations/promos";
+import { SIMULATED_PROVIDER, assignPromoter, createPromoterAccount, promoterEvents, sellAsPromoter, setPromoterCode } from "../src/operations/promoters";
+import { createPromoCode, listPromoterCodes, previewPromo, updatePromoCode } from "../src/operations/promos";
 import { addSessionSeller, assertCanSell, sessionSellers, setSalesAssignment } from "../src/operations/sales-scope";
 import { sellAtBoxOffice } from "../src/operations/sales";
 import { clientForOrganizer, eventTeamIds, organizerNamed, setClientTeam, teamEventWhere, teamManagers, visibleEventWhere, workEventWhere } from "../src/operations/team";
@@ -99,6 +99,44 @@ describe("el personal del organizador trabaja los eventos que iPass le opera", (
     await setSalesAssignment(prisma, { organizationId: team.id, userId: cashier.id, eventId: event.eventId, sessionIds: [event.sessionId] });
     expect(await canRedeemSession({ ...cashier, role: "CASHIER" }, event.sessionId)).toBeTruthy();
     expect(await canRedeemSession({ ...(await account((await organizer()).id, "CASHIER")), role: "CASHIER" }, event.sessionId)).toBeFalsy();
+  });
+
+  it("iPass le cambia el código al promotor del cliente y le da un descuento en su evento", async () => {
+    const team = await organizer();
+    const [event, other] = [await operatedEvent(team.id), await operatedEvent(team.id)];
+    await prisma.event.update({ where: { id: other.eventId }, data: { organizationId: event.platformId } });
+    const [promoter, stranger] = [await account(team.id, "PROMOTER"), await account((await organizer()).id, "PROMOTER")];
+    const cart = { sessionId: event.sessionId, items: [{ ticketTypeId: event.typeId, quantity: 2 }] };
+    const assigned = await assignPromoter({ organizationId: team.id, userId: promoter.id, eventId: event.eventId, rule: { commissionType: "PERCENT", commissionValue: 10 } });
+
+    // Su código personal: el nuevo vale en la web y el anterior deja de valer.
+    const [mine, busy, offer] = [`PEPITO${unique()}`, `OCUPADO${unique()}`, `PEPITO5${unique()}`].map((c) => c.toUpperCase()) as [string, string, string];
+    expect(await setPromoterCode({ organizationId: team.id, userId: promoter.id, code: ` ${mine.toLowerCase()} ` })).toEqual({ previous: assigned.code.code, code: mine });
+    expect(await previewPromo({ ...cart, code: mine })).toMatchObject({ code: mine });
+    await expect(previewPromo({ ...cart, code: assigned.code.code })).rejects.toMatchObject({ code: "PROMO_INVALID" });
+    expect((await setPromoterCode({ organizationId: team.id, userId: promoter.id, code: mine })).previous).toBe(mine);
+    // Ni uno mal escrito, ni uno que ya use quien maneja el evento (le ganaría y la venta no sumaría), ni en una cuenta de otra organización.
+    await createPromoCode(event.platformId, { code: busy, discountType: "PERCENT", discountValue: 5 }, promoter.id);
+    await expect(setPromoterCode({ organizationId: team.id, userId: promoter.id, code: "a b!" })).rejects.toMatchObject({ code: "INVALID_ITEMS" });
+    await expect(setPromoterCode({ organizationId: team.id, userId: promoter.id, code: busy })).rejects.toMatchObject({ code: "DUPLICATE" });
+    await expect(setPromoterCode({ organizationId: team.id, userId: stranger.id, code: `X${mine}` })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(
+      createPromoterAccount({ organizationId: team.id, name: "Otro", email: `${unique()}@prueba.test`, password: TEMP, code: busy, assignment: { eventId: event.eventId, rule: { commissionType: "PERCENT", commissionValue: 5 } } }),
+    ).rejects.toMatchObject({ code: "DUPLICATE" });
+
+    // Un descuento de iPass a su nombre, solo en el evento que tiene asignado.
+    const give = (userId: string, eventId: string | null) => createPromoCode(event.platformId, { code: offer, eventId, discountType: "PERCENT", discountValue: 5, promoterId: userId }, promoter.id);
+    await expect(give(promoter.id, null)).rejects.toMatchObject({ code: "PROMO_INVALID" });
+    await expect(give(promoter.id, other.eventId)).rejects.toMatchObject({ code: "PROMO_INVALID" });
+    await expect(give(stranger.id, event.eventId)).rejects.toMatchObject({ code: "PROMO_INVALID" });
+    const promo = await give(promoter.id, event.eventId);
+    expect(await previewPromo({ ...cart, code: offer })).toMatchObject({ discountAmount: 100 });
+    // Él lo aplica al vender y gana su comisión sobre lo cobrado.
+    const { order } = await sellAsPromoter({ ...cart, buyer: buyer() }, { promoterId: promoter.id, provider: SIMULATED_PROVIDER, promoCode: offer });
+    expect(await prisma.order.findUniqueOrThrow({ where: { code: order.code } })).toMatchObject({ discountAmount: 100, promoterId: promoter.id, commissionAmount: Math.round((order.totalAmount * 10) / 100) });
+    // Cambiar sus límites no lo suelta, y en su ficha se ven los dos.
+    expect(await updatePromoCode(event.platformId, promo.id, { maxUses: 50, promoterId: promoter.id }, promoter.id)).toMatchObject({ promoterId: promoter.id, maxUses: 50 });
+    expect((await listPromoterCodes(team.id, promoter.id)).map((c) => c.code).sort()).toEqual([mine, offer].sort());
   });
 
   it("el promotor vende con su comisión y su código personal vale en la web", async () => {

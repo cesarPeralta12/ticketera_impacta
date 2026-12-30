@@ -27,6 +27,19 @@ export async function PrintedCard({
   ]);
   // Se imprimen entradas generales de QR fijo (no butacas, mesas ni QR dinámico).
   const printable = session.ticketTypes.filter((t) => t.kind === "ENTRY" && t.qrMode === "STATIC" && t.section?.seatingMode !== "RESERVED");
+  // Las demás no se ofrecen: se dice cuáles y por qué, para que no parezca que falta la sección.
+  const notPrintable = session.ticketTypes
+    .filter((t) => !printable.includes(t))
+    .map((t) => ({
+      id: t.id,
+      name: t.name,
+      reason:
+        t.kind !== "ENTRY"
+          ? "es una mesa, se vende en boletería"
+          : t.section?.seatingMode === "RESERVED"
+            ? "tiene lugares numerados, se vende en boletería"
+            : "es de QR dinámico. Para imprimirla, en Precios abre sus Ajustes y toca «Volver a QR fijo» (si todavía no tiene ventas)",
+    }));
   const staticTypes = session.ticketTypes.filter((t) => t.qrMode === "STATIC");
   const blankBatches = batches.filter((b) => !b.artName);
   const base = `/eventos/${session.eventId}/funciones/${session.id}/impresas`;
@@ -118,6 +131,16 @@ export async function PrintedCard({
             </p>
           </ActionForm>
         </details>
+      )}
+
+      {notPrintable.length > 0 && (
+        <ul className="space-y-1 rounded-md bg-[var(--surface-2)] px-3 py-2.5 text-sm text-[var(--ink-muted)]">
+          {notPrintable.map((t) => (
+            <li key={t.id}>
+              <strong className="text-[var(--ink)]">{t.name}</strong> no sale en la lista porque {t.reason}.
+            </li>
+          ))}
+        </ul>
       )}
 
       <details>

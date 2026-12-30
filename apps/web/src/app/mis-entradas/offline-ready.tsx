@@ -7,7 +7,7 @@ import { purgeStaleKeys, syncKey } from "../entrada/offline-store";
  * Deja las entradas de QR dinámico listas para usar SIN internet: con conexión, baja la llave de cada una y guarda
  * su página. Es lo que hace posible mostrar el QR en un estadio sin señal.
  */
-export function OfflineReady({ userId, codes }: { userId: string; codes: string[] }) {
+export function OfflineReady({ userId, codes, images }: { userId: string; codes: string[]; images: string[] }) {
   const [state, setState] = useState<{ ready: number; failed: number } | "working" | "offline">("working");
 
   useEffect(() => {
@@ -30,12 +30,14 @@ export function OfflineReady({ userId, codes }: { userId: string; codes: string[
         } else if (result.status !== "offline") failed++;
         if (cancelled) return;
       }
-      setState({ ready, failed });
+      // Y el fondo de esas entradas, si el organizador puso uno.
+      await Promise.all(images.map((src) => fetch(src).catch(() => {})));
+      if (!cancelled) setState({ ready, failed });
     })();
     return () => {
       cancelled = true;
     };
-  }, [userId, codes]);
+  }, [userId, codes, images]);
 
   if (state === "working") return <p className="text-xs text-[var(--ink-dim)]">Preparando tus entradas para usarlas sin internet…</p>;
   if (state === "offline") return <p className="text-xs text-[var(--ink-dim)]">Sin conexión: se usarán las entradas que ya abriste antes con internet.</p>;

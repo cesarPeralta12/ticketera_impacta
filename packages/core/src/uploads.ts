@@ -8,6 +8,8 @@
 export const UPLOAD_MAX_BYTES = {
   /** Diseño de fondo de las entradas impresas. */
   ticketArt: 3_000_000,
+  /** Fondo de la entrada digital: liviano, porque lo carga cada comprador en su celular. */
+  ticketBackground: 900_000,
   /** Plano del recinto para calcar. */
   venuePlan: 4_000_000,
   /** Excel o CSV de entradas o accesos. */

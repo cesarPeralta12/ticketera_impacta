@@ -3,7 +3,8 @@
 import Link from "next/link";
 import QRCode from "qrcode";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { STEP_SECONDS, dynamicOtp, formatCode, fromBase64Url, signDynamicPayload, stepAt } from "@ticketera/core";
+import { STEP_SECONDS, dynamicOtp, formatCode, fromBase64Url, signDynamicPayload, stepAt, type TicketBackground } from "@ticketera/core";
+import { TicketFace } from "@/components/ticket-face";
 import { loadKey, purgeAllKeys, purgeStaleKeys, syncKey, type StoredKey } from "../offline-store";
 
 type Props = {
@@ -17,6 +18,8 @@ type Props = {
   holder: string | null;
   /** Por qué puerta ingresa. */
   entrance: string | null;
+  /** Imagen de fondo que puso el organizador (null = la entrada de siempre). */
+  background: TicketBackground | null;
   initialStatus: "VALID" | "USED";
 };
 
@@ -142,18 +145,19 @@ export function DynamicTicket(props: Props) {
 
   return (
     <div className="mx-auto w-full max-w-sm space-y-4">
-      <div className="rounded-3xl bg-[#F5F6F8] p-6 text-center text-[#192438]">
-        <p className="text-xs uppercase tracking-wide text-[#60718B]">Entrada · QR dinámico</p>
+      <div className="overflow-hidden rounded-3xl bg-[#F5F6F8] text-center text-[#192438]">
+        <TicketFace background={props.background} className="p-6">
+        <p className="text-xs uppercase tracking-wide text-[var(--t-muted)]">Entrada · QR dinámico</p>
         <p className="font-display text-2xl">{props.eventTitle}</p>
-        <p className="text-xs text-[#60718B]">
+        <p className="text-xs text-[var(--t-muted)]">
           {props.when} · {props.venue}
         </p>
         <p className="mt-1 font-semibold">
           {props.typeName}
           {props.seat ? ` · ${props.seat}` : ""}
         </p>
-        {props.holder && <p className="text-sm text-[#60718B]">{props.holder}</p>}
-        {props.entrance && <p className="mt-1 text-sm font-bold text-[#16846C]">{props.entrance}</p>}
+        {props.holder && <p className="text-sm text-[var(--t-muted)]">{props.holder}</p>}
+        {props.entrance && <p className="mt-1 text-sm font-bold text-[var(--t-green)]">{props.entrance}</p>}
 
         {problem ? (
           <div role="alert" className="mt-4 rounded-xl bg-[#fde8e8] p-4 text-sm text-[#9b1c1c]">
@@ -165,9 +169,9 @@ export function DynamicTicket(props: Props) {
             )}
           </div>
         ) : !loaded ? (
-          <p className="my-12 text-sm text-[#60718B]">Abriendo tu entrada…</p>
+          <p className="my-12 text-sm text-[var(--t-muted)]">Abriendo tu entrada…</p>
         ) : !record ? (
-          <div className="mt-4 rounded-xl bg-[#fff4d6] p-4 text-left text-sm">
+          <div className="mt-4 rounded-xl bg-[#fff4d6] p-4 text-left text-sm text-[#192438]">
             <p className="font-semibold">Necesitas internet una vez para abrir esta entrada.</p>
             <p className="mt-1 text-xs">Conéctate y vuelve a abrir esta página: después el QR funciona aunque no haya señal en el lugar.</p>
             <button type="button" onClick={() => void sync()} className="mt-2 text-xs font-semibold underline">
@@ -176,7 +180,7 @@ export function DynamicTicket(props: Props) {
           </div>
         ) : (
           <>
-            <div className="relative mx-auto my-4 w-64">
+            <div className={`relative mx-auto my-4 w-64 ${props.background ? "rounded-xl bg-white" : ""}`}>
               <div
                 className={`aspect-square w-full overflow-hidden rounded-xl bg-white p-1 [&>svg]:h-full [&>svg]:w-full ${used ? "opacity-25" : ""}`}
                 dangerouslySetInnerHTML={{ __html: shown?.svg ?? "" }}
@@ -189,16 +193,17 @@ export function DynamicTicket(props: Props) {
             <div className="mx-auto h-2 w-64 overflow-hidden rounded-full bg-[#E6EAF0]" aria-hidden>
               <div className="dyn-bar h-full rounded-full bg-[#16846C]" style={{ width: `${(secondsLeft / STEP_SECONDS) * 100}%` }} />
             </div>
-            <p className="mt-1 text-xs text-[#60718B]" aria-live="off">
+            <p className="mt-1 text-xs text-[var(--t-muted)]" aria-live="off">
               Cambia en {Math.ceil(secondsLeft)} s
             </p>
-            <div className="mt-3 border-t border-[#E6EAF0] pt-3">
-              <p className="text-xs text-[#60718B]">Si el lector falla, dicta el código y este número:</p>
+            <div className={`mt-3 border-t pt-3 ${props.background ? "border-white/25" : "border-[#E6EAF0]"}`}>
+              <p className="text-xs text-[var(--t-muted)]">Si el lector falla, dicta el código y este número:</p>
               <p className="font-mono text-sm tracking-wider">{formatCode(code)}</p>
               <p className="font-mono text-2xl font-bold tracking-widest">{otp || "···"}</p>
             </div>
           </>
         )}
+        </TicketFace>
       </div>
 
       {record && !problem && (

@@ -73,6 +73,39 @@ export async function ensurePromoterCode(db: Db, organizationId: string, promote
   }
 }
 
+/**
+ * Cambia el código personal del promotor (el de su enlace, sin descuento). El anterior deja de funcionar; lo que ya se
+ * vendió con él sigue sumando a su comisión. Si todavía no tenía uno, se crea con ese nombre.
+ */
+export async function setPromoterCode(input: { organizationId: string; userId: string; code: string }) {
+  const code = normalizePromoCode(input.code);
+  if (!isValidPromoCode(code)) throw new DomainError("INVALID_ITEMS", "El código: de 3 a 24 letras, números o guiones (ej. PEPITO).");
+  const promoter = await findPromoter(prisma, input.organizationId, input.userId);
+  if (!promoter) throw new DomainError("NOT_FOUND", "Promotor no encontrado o desactivado.");
+  const current = await ensurePromoterCode(prisma, input.organizationId, promoter);
+  if (current.code === code) return { previous: current.code, code };
+  await assertFreeCode(input.organizationId, code);
+  try {
+    await prisma.promoCode.update({ where: { id: current.id }, data: { code } });
+  } catch (error) {
+    if (isUniqueViolation(error)) throw new DomainError("DUPLICATE", `El código ${code} ya existe: elige otro.`);
+    throw error;
+  }
+  return { previous: current.code, code };
+}
+
+/**
+ * Que nadie más lo use, ni en su organización ni en la que maneja los eventos de su cliente: en la web, con dos iguales
+ * vale el de quien maneja el evento y la venta no le sumaría a él.
+ */
+async function assertFreeCode(organizationId: string, code: string) {
+  const taken = await prisma.promoCode.findFirst({
+    where: { code, organization: { OR: [{ id: organizationId }, { events: { some: { client: { teamOrganizationId: organizationId } } } }] } },
+    select: { id: true },
+  });
+  if (taken) throw new DomainError("DUPLICATE", `El código ${code} ya existe: elige otro.`);
+}
+
 export type PromoterAssignmentInput = {
   organizationId: string;
   userId: string;
@@ -154,9 +187,7 @@ export async function createPromoterAccount(input: {
   const code = input.code ? normalizePromoCode(input.code) : null;
   if (code) {
     if (!isValidPromoCode(code)) throw new DomainError("INVALID_ITEMS", "El código: de 3 a 24 letras, números o guiones (ej. RP-JUAN).");
-    if (await prisma.promoCode.findFirst({ where: { organizationId: input.organizationId, code } })) {
-      throw new DomainError("DUPLICATE", `El código ${code} ya existe: elige otro.`);
-    }
+    await assertFreeCode(input.organizationId, code);
   }
   const event = await prisma.event.findFirst({ where: { id: input.assignment.eventId, ...teamEventWhere(input.organizationId) }, select: { mode: true } });
   if (!event) throw new DomainError("NOT_FOUND", "Evento no encontrado.");
@@ -203,6 +234,7 @@ export async function promoterEvents(userId: string, organizationId: string, now
         event: {
           select: {
             id: true,
+            organizationId: true,
             title: true,
             slug: true,
             status: true,

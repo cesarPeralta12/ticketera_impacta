@@ -41,6 +41,7 @@ export default async function TicketPage({ params }: Props) {
         seat={ticket.seat}
         holder={ticket.holderName}
         entrance={ticket.entrance}
+        background={ticket.background}
         initialStatus={ticket.status === "USED" ? "USED" : "VALID"}
       />
       <WhenWhereBlock data={ticket.whenWhere} />

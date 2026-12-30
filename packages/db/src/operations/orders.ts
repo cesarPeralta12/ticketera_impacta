@@ -27,6 +27,7 @@ import { resolvePromo } from "./promos";
 import { assertCanSell } from "./sales-scope";
 import { TX_OPTIONS, type Tx } from "./shared";
 import { DomainError, findTakenSeats, loadInventory, lockInventory } from "./shared";
+import { ticketBackgroundSelect } from "./ticket-backgrounds";
 
 /** Cuántas entradas quedan de cada tipo en una función (sin bloquear: solo para mostrar). */
 export async function getSessionAvailability(sessionId: string, now = new Date()) {
@@ -482,7 +483,12 @@ export async function getOrderByCode(code: string) {
         include: {
           ticketType: {
             include: {
-              session: { include: { event: true, venue: { include: { accessPoints: { include: { sections: { select: { id: true } } } } } } } },
+              session: {
+                include: {
+                  event: { include: { ticketBackgrounds: { select: ticketBackgroundSelect } } },
+                  venue: { include: { accessPoints: { include: { sections: { select: { id: true } } } } } },
+                },
+              },
               section: true,
             },
           },

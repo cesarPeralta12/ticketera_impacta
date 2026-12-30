@@ -36,6 +36,7 @@ export * from "./seat-picking";
 export * from "./seated-tables";
 export * from "./session-times";
 export * from "./status";
+export * from "./ticket-background";
 export * from "./ticket-image";
 export * from "./ticket-models";
 export * from "./transfers";

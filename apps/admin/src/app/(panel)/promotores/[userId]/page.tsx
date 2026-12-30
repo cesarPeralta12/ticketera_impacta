@@ -2,15 +2,15 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
-import { DEFAULT_TIMEZONE, commissionLabel, formatCode, formatDateTime, formatMoney } from "@ticketera/core";
-import { listPromoCodes, prisma, promoterEvents, promoterSales } from "@ticketera/db";
+import { DEFAULT_TIMEZONE, commissionLabel, formatCode, formatDateTime, formatMoney, promoLabel } from "@ticketera/core";
+import { listPromoterCodes, prisma, promoterEvents, promoterSales } from "@ticketera/db";
 import { AccountIdentityCard } from "@/components/account-identity";
 import { AccountMoveNotice, AccountOwnerCard } from "@/components/account-owner";
 import { ActionForm } from "@/components/action-form";
 import { CopyButton } from "@/components/copy-button";
 import { PromoterAssignmentFields } from "@/components/promoter-assignment-fields";
 import { accountOrganizationId } from "@/lib/account-scope";
-import { assignPromoterAction, settlePromoterAction, unassignPromoterAction, updatePromoterPhoneAction } from "@/lib/actions/promoters";
+import { assignPromoterAction, createPromoterOfferAction, settlePromoterAction, unassignPromoterAction, updatePromoterCodeAction, updatePromoterPhoneAction } from "@/lib/actions/promoters";
 import { pickerEvents } from "@/lib/picker-events";
 import { ROLES, requireStaff } from "@/lib/session";
 
@@ -36,25 +36,25 @@ export default async function PromoterPage({ params }: { params: Promise<{ userI
   });
   if (!member) notFound();
   const { user: promoter, organization } = member;
-  /** De otro organizador: sus códigos y su lista de promotores se ven entrando en él. */
+  /** De otro organizador: su lista de promotores se ve entrando en él. */
   const foreign = organization.id !== staff.organization.id;
 
   const now = new Date();
-  const [assignments, sales, code, events, allCodes] = await Promise.all([
-    // (todos los códigos de la organización; abajo se muestran los de este promotor)
+  const [assignments, sales, code, events, codes] = await Promise.all([
     promoterEvents(promoter.id, organization.id, now),
     promoterSales(promoter.id, { organizationId: organization.id, take: 30 }, now),
     prisma.promoCode.findFirst({ where: { organizationId: organization.id, promoterId: promoter.id, eventId: null, discountValue: 0 }, select: { code: true } }),
     pickerEvents(organization.id, now),
-    listPromoCodes(organization.id, now),
+    listPromoterCodes(organization.id, promoter.id, now),
   ]);
-  const codes = allCodes.filter((c) => c.promoterId === promoter.id);
   const money = (c: number) => formatMoney(c, organization.currency);
   const assigned = new Set(assignments.map((a) => a.eventId));
   const available = events.filter((e) => !assigned.has(e.id));
   const editable = !staff.readOnly;
   // A una cuenta desactivada no se le asigna nada, pero se le puede pagar la comisión que quedó pendiente.
   const assignable = editable && promoter.active;
+  /** Eventos en los que quien mira puede ponerle un descuento: los que maneja (iPass, todos). */
+  const offerEvents = staff.platform ? assignments : assignments.filter((a) => a.event.organizationId === staff.organization.id);
 
   return (
     <div className="space-y-6">
@@ -245,34 +245,101 @@ export default async function PromoterPage({ params }: { params: Promise<{ userI
         </section>
       </div>
 
-      <section className="card space-y-3 p-6">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="eyebrow">Códigos de este promotor</h2>
-          {editable && !foreign && (
-            <Link href={`/promociones?promotor=${promoter.id}#nuevo`} className="btn px-3 py-1.5 text-sm">
-              + Crear código con descuento para {promoter.name}
-            </Link>
-          )}
+      <section className="card space-y-4 p-6" id="codigos">
+        <div>
+          <h2 className="eyebrow mb-1">Códigos de este promotor</h2>
+          <p className="text-sm text-[var(--ink-muted)]">
+            Todo lo que se compra con ellos suma a su comisión. Su código personal no descuenta nada; los de descuento son para un evento.
+          </p>
         </div>
         {codes.length === 0 ? (
-          <p className="text-sm text-[var(--ink-muted)]">Todavía no tiene códigos.</p>
+          <p className="text-sm text-[var(--ink-muted)]">Todavía no tiene códigos: el personal se crea al asignarle un evento.</p>
         ) : (
           <ul className="divide-y divide-[var(--border)] text-sm">
             {codes.map((c) => (
               <li key={c.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
-                {foreign ? (
-                  <span className="font-mono font-semibold">{c.code}</span>
-                ) : (
-                  <Link href={`/promociones/${c.id}`} className="font-mono font-semibold text-[var(--accent)] hover:underline">
-                    {c.code}
-                  </Link>
-                )}
+                <span className="flex flex-wrap items-center gap-2">
+                  {/* El detalle (límites, activar o desactivar) lo abre quien maneja el código. */}
+                  {c.organizationId === staff.organization.id ? (
+                    <Link href={`/promociones/${c.id}`} className="font-mono font-semibold text-[var(--accent)] hover:underline">
+                      {c.code}
+                    </Link>
+                  ) : (
+                    <span className="font-mono font-semibold">{c.code}</span>
+                  )}
+                  <span className="badge bg-[var(--surface-2)] text-[var(--ink-muted)]">{c.discountValue > 0 ? promoLabel(c, money) : "Personal"}</span>
+                  {!c.active && <span className="badge bg-[var(--surface-2)] text-[var(--ink-dim)]">Desactivado</span>}
+                </span>
                 <span className="text-[var(--ink-muted)]">
-                  {c.event?.title ?? "Todos los eventos"} · {c.paidUses} uso(s) pagado(s) · comisión {money(c.commission)}
+                  {c.event?.title ?? "Todos sus eventos"} · {c.paidUses} uso(s) pagado(s) · comisión {money(c.commission)}
                 </span>
               </li>
             ))}
           </ul>
+        )}
+        {assignable && (
+          <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+            <ActionForm action={updatePromoterCodeAction} className="grid justify-items-start gap-3 rounded-lg border border-[var(--border)] p-4">
+              <input type="hidden" name="userId" value={promoter.id} />
+              <p className="text-sm font-semibold">Cambiar su código personal</p>
+              <label className="label w-full">
+                Código
+                <input key={code?.code} name="code" required maxLength={24} defaultValue={code?.code ?? ""} placeholder="PEPITO" autoComplete="off" className="field font-mono uppercase" />
+              </label>
+              <p className="text-xs text-[var(--ink-dim)]">El anterior deja de funcionar. Lo que ya vendió con él sigue sumando.</p>
+              <button type="submit" className="btn">
+                Guardar código
+              </button>
+            </ActionForm>
+            {offerEvents.length > 0 ? (
+              <ActionForm action={createPromoterOfferAction} resetOnSuccess className="grid justify-items-start gap-3 rounded-lg border border-dashed border-[var(--border)] p-4">
+                <input type="hidden" name="userId" value={promoter.id} />
+                <p className="text-sm font-semibold">Crear un código con descuento</p>
+                <div className="grid w-full gap-3 sm:grid-cols-2">
+                  <label className="label">
+                    Evento
+                    <select name="eventId" required className="field">
+                      {offerEvents.map((a) => (
+                        <option key={a.eventId} value={a.eventId}>
+                          {a.event.title}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="label">
+                    Código (vacío: se arma con su nombre)
+                    <input name="code" maxLength={24} placeholder="PEPITO5" autoComplete="off" className="field font-mono uppercase" />
+                  </label>
+                  <label className="label">
+                    Descuento
+                    <select name="discountType" defaultValue="PERCENT" className="field">
+                      <option value="PERCENT">Porcentaje (%)</option>
+                      <option value="FIXED">Monto fijo por entrada (Bs)</option>
+                    </select>
+                  </label>
+                  <label className="label">
+                    Valor (% o Bs)
+                    <input name="discountValue" required inputMode="decimal" placeholder="5" className="field" />
+                  </label>
+                  <label className="label">
+                    Máximo de compras (vacío: sin límite)
+                    <input name="maxUses" inputMode="numeric" className="field" />
+                  </label>
+                  <label className="label">
+                    Vale hasta (opcional)
+                    <input name="endsAt" type="datetime-local" className="field" />
+                  </label>
+                </div>
+                <button type="submit" className="btn btn-primary">
+                  Crear código
+                </button>
+              </ActionForm>
+            ) : (
+              <p className="rounded-lg border border-dashed border-[var(--border)] p-4 text-sm text-[var(--ink-muted)]">
+                {assignments.length === 0 ? "Para darle un código con descuento, primero asígnale un evento." : "Los descuentos de sus eventos los pone iPass."}
+              </p>
+            )}
+          </div>
         )}
       </section>
 

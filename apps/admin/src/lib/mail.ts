@@ -1,5 +1,5 @@
 import QRCode from "qrcode";
-import { entranceText, gateInfo, signTicketPayload, whenWhere, zonesText } from "@ticketera/core";
+import { entranceText, gateInfo, pickTicketBackground, signTicketPayload, ticketBackgroundPath, whenWhere, zonesText } from "@ticketera/core";
 import { RESET_PASSWORD_MINUTES, getOrderByCode, requestStaffPasswordReset, requireEnv } from "@ticketera/db";
 import { passwordChangedMessage, resetPasswordMessage, sendEmailSafely, ticketsMessage } from "@ticketera/mail";
 
@@ -24,6 +24,7 @@ export async function sendStaffPasswordChangedEmail(to: string, name: string) {
 }
 
 const webUrl = () => requireEnv("WEB_URL").replace(/\/$/, "");
+const backgroundUrl = (background: { id: string } | null) => (background ? `${webUrl()}${ticketBackgroundPath(background.id)}` : null);
 
 /**
  * Envía las entradas de una orden pagada a su correo (el mismo mensaje que reciben las compras de la web): para las
@@ -47,6 +48,7 @@ export async function sendOrderTicketsEmail(orderCode: string): Promise<boolean>
         seat: t.seat ? `${t.seat.section.name} · ${t.seat.label}` : null,
         dynamicUrl: t.ticketType.qrMode === "DYNAMIC" ? `${webUrl()}/entrada/${t.code}` : null,
         maxEntries: t.ticketType.maxEntries,
+        backgroundUrl: backgroundUrl(pickTicketBackground(session.event.ticketBackgrounds, { sectionId: t.ticketType.sectionId, issuedAt: t.issuedAt })),
         qrPng:
           t.ticketType.qrMode !== "DYNAMIC" && t.ticketType.accessMethods.includes("QR")
             ? await QRCode.toBuffer(await signTicketPayload(t.code, secret), { type: "png", margin: 1, width: 400, errorCorrectionLevel: "M" })

@@ -88,6 +88,8 @@ export type TicketMail = {
   dynamicUrl?: string | null;
   /** Ingresos que permite su tipo (1 = sin reingreso, 0 = sin límite). Sin dato = uno solo. */
   maxEntries?: number;
+  /** Fondo que el organizador puso a esta entrada (dirección completa): encabeza su tarjeta. */
+  backgroundUrl?: string | null;
 };
 
 /** QR de consumo de una mesa o entrada con trago: se muestra en la barra y se lee una sola vez. */
@@ -205,7 +207,11 @@ export function ticketsMessage(input: {
         ? `<div style="margin:14px 0 6px">${button(t.dynamicUrl, "Abrir mi entrada")}</div>
         <div style="font-size:12px;color:${MUTED};line-height:1.5;max-width:340px">Esta entrada es de <strong>QR dinámico</strong>: el QR cambia cada 30 segundos y no sirve una captura. <strong>Ábrela una vez con internet antes de salir</strong> y después funciona aunque no haya señal.</div>`
         : "";
-      return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #E6EAF0;border-radius:12px;margin:14px 0"><tr><td align="center" style="padding:16px">
+      // De fondo de una celda y no como <img>: así una imagen vertical entra en una franja. Si el correo no la muestra, queda el azul.
+      const art = t.backgroundUrl
+        ? `<tr><td height="220" background="${esc(t.backgroundUrl)}" style="height:220px;background:#192438 url('${esc(t.backgroundUrl)}') center top/cover no-repeat;border-radius:12px 12px 0 0;font-size:0;line-height:0">&nbsp;</td></tr>`
+        : "";
+      return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #E6EAF0;border-radius:12px;margin:14px 0">${art}<tr><td align="center" style="padding:16px">
         <div style="font-size:12px;color:${MUTED};text-transform:uppercase;letter-spacing:1px">Entrada ${i + 1} de ${input.tickets.length}</div>
         <div style="font-size:18px;font-weight:700;margin-top:4px">${esc(t.typeName)}</div>
         ${t.seat ? `<div style="font-size:15px;font-weight:700;margin-top:2px">${esc(t.seat)}</div>` : ""}

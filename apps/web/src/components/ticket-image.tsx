@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { IPASS_LOGO } from "@ticketera/core";
+import { IPASS_LOGO, TICKET_BACKGROUND_FADE, TICKET_BACKGROUND_FOOT, TICKET_BACKGROUND_INK, TICKET_BACKGROUND_SCRIM, TICKET_BACKGROUND_WINDOW, isWideBackground, ticketBackgroundPath, type TicketBackground } from "@ticketera/core";
 
 /** Lo que va en la imagen: una entrada o un QR de consumo (el QR es el mismo que se ve en pantalla). */
 export type TicketImageData = {
@@ -17,6 +17,8 @@ export type TicketImageData = {
   typeName: string;
   /** Butaca o mesa, puerta, zonas, reingreso…: una línea cada una. */
   lines: string[];
+  /** Imagen de fondo que el organizador puso a esta entrada. */
+  background?: TicketBackground | null;
   qrSvg?: string | null;
   barcodeSvg?: string | null;
   /** Entrada con consumo incluido: franja «Consumo incluido Bs 20,00 · tu QR de consumo va aparte». */
@@ -40,6 +42,62 @@ function svgImage(svg: string, width: number, height: number) {
   const img = new Image(width, height);
   img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(sized)}`;
   return img.decode().then(() => img);
+}
+
+/** El fondo de la entrada ya cargado; null si no tiene o no se pudo bajar (sale con el diseño de siempre). */
+async function loadBackground(t: TicketImageData) {
+  if (t.kind === "consumo" || !t.background) return null;
+  const image = new Image();
+  image.src = ticketBackgroundPath(t.background.id);
+  try {
+    await image.decode();
+  } catch {
+    return null;
+  }
+  const wide = isWideBackground(t.background);
+  return { image, wide, window: Math.round(wide ? (W * image.naturalHeight) / image.naturalWidth : W * TICKET_BACKGROUND_WINDOW) };
+}
+
+type Art = NonNullable<Awaited<ReturnType<typeof loadBackground>>>;
+
+/** Pinta el fondo en toda la imagen, igual que en la pantalla: a la vista arriba y al pie, oscurecido detrás de los datos. */
+function paintBackground(ctx: CanvasRenderingContext2D, { image, wide, window }: Art, height: number) {
+  ctx.fillStyle = TICKET_BACKGROUND_INK.base;
+  ctx.fillRect(0, 0, W, height);
+  if (wide) {
+    ctx.drawImage(image, 0, 0, W, window);
+    const from = window * (2 / 3);
+    const shade = ctx.createLinearGradient(0, from, 0, window);
+    shade.addColorStop(0, "rgba(16, 23, 38, 0)");
+    shade.addColorStop(1, TICKET_BACKGROUND_INK.base);
+    ctx.fillStyle = shade;
+    ctx.fillRect(0, from, W, window - from);
+    return;
+  }
+  const scale = Math.max(W / image.naturalWidth, height / image.naturalHeight);
+  ctx.drawImage(image, (W - image.naturalWidth * scale) / 2, 0, image.naturalWidth * scale, image.naturalHeight * scale);
+  ctx.fillStyle = TICKET_BACKGROUND_SCRIM;
+  ctx.fillRect(0, 0, W, height);
+  paintStrip(ctx, image, "top", height);
+  paintStrip(ctx, image, "foot", height);
+}
+
+/** Una franja de la imagen (la de arriba o la del pie) tal cual, que se funde hacia el centro: como ticketBackgroundLayers. */
+function paintStrip(ctx: CanvasRenderingContext2D, image: HTMLImageElement, side: "top" | "foot", height: number) {
+  const tall = Math.round(W * (side === "top" ? TICKET_BACKGROUND_WINDOW : TICKET_BACKGROUND_FOOT));
+  const full = (W * image.naturalHeight) / image.naturalWidth;
+  const strip = document.createElement("canvas");
+  strip.width = W;
+  strip.height = tall;
+  const pen = strip.getContext("2d")!;
+  pen.drawImage(image, 0, side === "top" ? 0 : tall - full, W, full);
+  const fade = side === "top" ? pen.createLinearGradient(0, 0, 0, tall) : pen.createLinearGradient(0, tall, 0, 0);
+  fade.addColorStop(TICKET_BACKGROUND_FADE, "#000");
+  fade.addColorStop(1, "transparent");
+  pen.globalCompositeOperation = "destination-in";
+  pen.fillStyle = fade;
+  pen.fillRect(0, 0, W, tall);
+  ctx.drawImage(strip, 0, side === "top" ? 0 : height - tall);
 }
 
 /** Corta el texto en renglones que entran en `max` píxeles (como mucho `limit`; el último termina en "…"). */
@@ -79,11 +137,16 @@ function drawLogo(ctx: CanvasRenderingContext2D, cx: number, top: number, width:
 /**
  * Dibuja la imagen en un PNG (1080 px de ancho): arriba el logo de iPass y el evento; después a nombre de quién, el
  * tipo o la mesa, el QR grande sobre blanco y el código. El consumo lleva además el monto en grande y un acento ámbar
- * para distinguirlo a simple vista de la entrada.
+ * para distinguirlo a simple vista de la entrada. Con fondo del organizador, la imagen va detrás de todo y el logo baja
+ * al pie.
  */
 async function drawTicket(t: TicketImageData): Promise<Blob> {
   await document.fonts.ready;
   const consumo = t.kind === "consumo";
+  const art = await loadBackground(t);
+  const ink = art ? TICKET_BACKGROUND_INK.ink : NAVY;
+  const muted = art ? TICKET_BACKGROUND_INK.muted : MUTED;
+  const green = art ? TICKET_BACKGROUND_INK.green : GREEN;
   const font = getComputedStyle(document.body).fontFamily;
   const canvas = document.createElement("canvas");
   canvas.width = W;
@@ -107,14 +170,17 @@ async function drawTicket(t: TicketImageData): Promise<Blob> {
   const place = wrap(ctx, `${t.when} · ${t.venue}`, W - 2 * PAD, 2);
   const logoTop = 70;
   const headerHeight = logoTop + logoHeight + 70 + title.length * 76 + place.length * 46 + 60;
-  ctx.fillStyle = CARD;
-  ctx.fillRect(0, 0, W, canvas.height);
-  ctx.fillStyle = NAVY;
-  ctx.fillRect(0, 0, W, headerHeight);
-  ctx.fillStyle = consumo ? AMBER : MAGENTA;
-  ctx.fillRect(0, headerHeight, W, 12); // filete de color: ámbar para el consumo, magenta para la entrada
-  drawLogo(ctx, center, logoTop, logoWidth);
-  let y = logoTop + logoHeight + 100;
+  // Con fondo, el lienzo queda transparente: la imagen se pinta al final, cuando ya se sabe el alto.
+  if (!art) {
+    ctx.fillStyle = CARD;
+    ctx.fillRect(0, 0, W, canvas.height);
+    ctx.fillStyle = NAVY;
+    ctx.fillRect(0, 0, W, headerHeight);
+    ctx.fillStyle = consumo ? AMBER : MAGENTA;
+    ctx.fillRect(0, headerHeight, W, 12); // filete de color: ámbar para el consumo, magenta para la entrada
+    drawLogo(ctx, center, logoTop, logoWidth);
+  }
+  let y = art ? art.window + 70 : logoTop + logoHeight + 100;
   /** Escribe un renglón centrado y baja `step` píxeles. */
   const put = (s: string, size: number, color: string, weight: number, step: number) => {
     text(s, y, size, color, weight);
@@ -122,10 +188,10 @@ async function drawTicket(t: TicketImageData): Promise<Blob> {
   };
   for (const l of title) put(l, 64, "#FFFFFF", 700, 76);
   y += 6;
-  for (const l of place) put(l, 34, "#C3CCDD", 400, 46);
+  for (const l of place) put(l, 34, art ? muted : "#C3CCDD", 400, 46);
 
   // Datos de la entrada o del consumo.
-  y = headerHeight + 100;
+  y = art ? y + 40 : headerHeight + 100;
   if (consumo) {
     // Etiqueta ámbar «QR DE CONSUMO».
     ctx.font = `800 34px ${font}`;
@@ -138,16 +204,16 @@ async function drawTicket(t: TicketImageData): Promise<Blob> {
     text(label, y, 34, NAVY, 800);
     y += 96;
   }
-  if (t.holder) put(t.holder, 40, NAVY, 600, 70);
+  if (t.holder) put(t.holder, 40, ink, 600, 70);
   ctx.font = `700 60px ${font}`;
-  for (const l of wrap(ctx, t.typeName, W - 2 * PAD, 2)) put(l, 60, NAVY, 700, 72);
+  for (const l of wrap(ctx, t.typeName, W - 2 * PAD, 2)) put(l, 60, ink, 700, 72);
   if (consumo && t.amount) {
     y += 8;
     put(t.amount, 96, GREEN, 800, 110);
   }
   ctx.font = `600 34px ${font}`;
   for (const [i, line] of t.lines.entries()) {
-    for (const l of wrap(ctx, line, W - 2 * PAD, 2)) put(l, 34, i === 0 && !consumo ? GREEN : MUTED, 600, 46);
+    for (const l of wrap(ctx, line, W - 2 * PAD, 2)) put(l, 34, i === 0 && !consumo ? green : muted, 600, 46);
   }
   if (!consumo && t.consumptionNote) {
     y += 14;
@@ -190,18 +256,22 @@ async function drawTicket(t: TicketImageData): Promise<Blob> {
   }
 
   y += 40;
-  text(t.code, y, 56, NAVY, 600, "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace");
+  text(t.code, y, 56, ink, 600, "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace");
   y += 70;
   ctx.font = `400 28px ${font}`;
   const footer = consumo
     ? "Preséntalo en la barra. Se lee una sola vez: no lo compartas."
     : `Presenta este ${t.qrSvg ? "QR" : "código de barras"} en la puerta. Es tu entrada: no la compartas.`;
-  for (const l of wrap(ctx, footer, W - 2 * PAD, 2)) put(l, 28, MUTED, 400, 40);
+  for (const l of wrap(ctx, footer, W - 2 * PAD, 2)) put(l, 28, muted, 400, 40);
+  if (art) y += drawLogo(ctx, center, y + 10, 210) + 10;
 
   const out = document.createElement("canvas");
   out.width = W;
-  out.height = y + PAD - 20;
-  out.getContext("2d")!.drawImage(canvas, 0, 0);
+  // Con imagen vertical, el pie queda libre para que se vea su parte de abajo.
+  out.height = y + (art && !art.wide ? Math.round(W * TICKET_BACKGROUND_FOOT) + 20 : PAD - 20);
+  const paper = out.getContext("2d")!;
+  if (art) paintBackground(paper, art, out.height);
+  paper.drawImage(canvas, 0, 0);
   const blob = await new Promise<Blob | null>((resolve) => out.toBlob(resolve, "image/png"));
   if (!blob) throw new Error("No se pudo crear la imagen.");
   return blob;

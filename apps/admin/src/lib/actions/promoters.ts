@@ -2,16 +2,18 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { DOCUMENT_ERROR, checkoutSchema } from "@ticketera/core";
+import { DEFAULT_TIMEZONE, DOCUMENT_ERROR, checkoutSchema, generatePromoCode, zonedDateTimeToUtc } from "@ticketera/core";
 import {
   DomainError,
   MIN_PASSWORD_LENGTH,
   approveSimulatedPayment,
   assignPromoter,
+  createPromoCode,
   createPromoterAccount,
   markTicketsEmailed,
   prisma,
   sellAsPromoter,
+  setPromoterCode,
   settlePromoterCommission,
   unassignPromoter,
 } from "@ticketera/db";
@@ -110,6 +112,7 @@ export async function createPromoterAction(_prev: FormState, formData: FormData)
       email,
       phone: phone || null,
       password,
+      code: String(formData.get("code") ?? "").trim() || null,
       assignment: read.value,
     });
     userId = created.user.id;
@@ -128,6 +131,80 @@ export async function createPromoterAction(_prev: FormState, formData: FormData)
   revalidatePath("/promotores");
   revalidatePath("/usuarios");
   redirect(`/promotores/${userId}`);
+}
+
+/** Cambia el código personal del promotor (el de su enlace). iPass, también el de los promotores de un organizador. */
+export async function updatePromoterCodeAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  const staff = await requireEditor();
+  const userId = String(formData.get("userId") ?? "");
+  const organizationId = await accountOrganizationId(staff, userId);
+  if (!organizationId) return { error: "Promotor no encontrado." };
+  try {
+    const { previous, code } = await setPromoterCode({ organizationId, userId, code: String(formData.get("code") ?? "") });
+    if (previous === code) return { ok: true, message: "Ya era ese." };
+    await logAudit({ actorType: "staff", actorId: staff.id, action: "promoter.code", entity: "StaffUser", entityId: userId, data: { previous, code } });
+    revalidatePath(`/promotores/${userId}`);
+    revalidatePath("/promotores");
+    return { ok: true, message: `Listo: ahora es ${code}. Avísale, porque ${previous} dejó de funcionar.` };
+  } catch (error) {
+    if (error instanceof DomainError) return { fieldErrors: { code: error.message } };
+    throw error;
+  }
+}
+
+/**
+ * Le crea un código con descuento para uno de sus eventos. El descuento lo pone quien maneja el evento: el código queda en
+ * esa organización, aunque el promotor sea del equipo del cliente.
+ */
+export async function createPromoterOfferAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  const staff = await requireEditor();
+  const userId = String(formData.get("userId") ?? "");
+  const organizationId = await accountOrganizationId(staff, userId);
+  const assignment =
+    organizationId &&
+    (await prisma.promoterAssignment.findFirst({
+      where: { userId, eventId: String(formData.get("eventId") ?? ""), ...(staff.platform ? {} : { event: { organizationId: staff.organization.id } }) },
+      select: { event: { select: { id: true, organizationId: true } }, user: { select: { name: true } } },
+    }));
+  if (!assignment) return { fieldErrors: { eventId: "Elige uno de sus eventos." } };
+  const { event, user } = assignment;
+
+  const type = formData.get("discountType") === "FIXED" ? "FIXED" : "PERCENT";
+  const raw = String(formData.get("discountValue") ?? "").trim();
+  const value = type === "PERCENT" ? (/^\d{1,3}$/.test(raw) ? Number(raw) : null) : money(raw);
+  if (!value || (type === "PERCENT" && value > 100)) {
+    return { fieldErrors: { discountValue: type === "PERCENT" ? "Escribe el porcentaje, de 1 a 100 (ej. 5)." : "Escribe el monto por entrada (ej. 10 o 10,50)." } };
+  }
+  const maxRaw = String(formData.get("maxUses") ?? "").trim();
+  if (maxRaw && !/^[1-9]\d{0,6}$/.test(maxRaw)) return { fieldErrors: { maxUses: "Un número de compras (ej. 100), o vacío." } };
+  const until = String(formData.get("endsAt") ?? "").trim();
+  let endsAt: Date | null;
+  try {
+    endsAt = until ? zonedDateTimeToUtc(until, DEFAULT_TIMEZONE) : null;
+  } catch {
+    return { fieldErrors: { endsAt: "Fecha inválida." } };
+  }
+  try {
+    const promo = await createPromoCode(
+      event.organizationId,
+      {
+        code: String(formData.get("code") ?? "").trim() || generatePromoCode(user.name),
+        eventId: event.id,
+        discountType: type,
+        discountValue: value,
+        maxUses: maxRaw ? Number(maxRaw) : null,
+        endsAt,
+        promoterId: userId,
+      },
+      staff.id,
+    );
+    revalidatePath(`/promotores/${userId}`);
+    revalidatePath("/promociones");
+    return { ok: true, message: `Código ${promo.code} creado: ya funciona en la web y le sale para vender.` };
+  } catch (error) {
+    if (error instanceof DomainError) return error.code === "DUPLICATE" ? { fieldErrors: { code: error.message } } : { error: error.message };
+    throw error;
+  }
 }
 
 /** Cambia el teléfono del promotor. */

@@ -3,12 +3,13 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import QRCode from "qrcode";
-import { canDownloadTicketImage, canDownloadVoucherImage, code128Svg, entranceText, formatCode, formatDateTime, formatMoney, formatClock, gateInfo, reentryText, signTicketPayload, signVoucherPayload, tableLabel, usedTicketText, whenWhere, zonesText, type GateInfo } from "@ticketera/core";
+import { canDownloadTicketImage, canDownloadVoucherImage, code128Svg, entranceText, formatCode, formatDateTime, formatMoney, formatClock, gateInfo, pickTicketBackground, reentryText, signTicketPayload, signVoucherPayload, tableLabel, usedTicketText, whenWhere, zonesText, type GateInfo, type TicketBackground } from "@ticketera/core";
 import { BOX_OFFICE_BUYER, expireStaleOrders, getOrderByCode, requireEnv } from "@ticketera/db";
 import { payOrderAction } from "./actions";
 import { auth } from "@/lib/auth";
 import { AutoRefresh, Countdown } from "./live";
 import { ResendTickets } from "./resend-button";
+import { TicketFace, qrBoxClass, ticketActionsClass, ticketCardClass } from "@/components/ticket-face";
 import { DownloadTicketButton } from "@/components/ticket-image";
 import { WhenWhereBlock } from "@/components/when-where";
 
@@ -131,6 +132,7 @@ export default async function OrderPage({ params }: Props) {
             gates={(session?.venue.accessPoints ?? []).map(gateInfo)}
             timeZone={session?.venue.timezone ?? "America/La_Paz"}
             event={session ? { title: session.event.title, when: formatDateTime(session.startsAt, session.venue.timezone), venue: session.venue.name } : null}
+            backgrounds={session?.event.ticketBackgrounds ?? []}
           />
           {isOwner && order.channel === "ONLINE" && (
             <p className="text-sm text-[var(--ink-muted)]">
@@ -188,6 +190,7 @@ type TicketForList = {
   status: string;
   customerId: string | null;
   holderName: string | null;
+  issuedAt: Date;
   ticketType: {
     name: string;
     accessMethods: ("QR" | "BARCODE" | "NFC")[];
@@ -213,6 +216,7 @@ async function TicketList({
   gates,
   timeZone,
   event,
+  backgrounds,
 }: {
   tickets: TicketForList[];
   guest: boolean;
@@ -221,6 +225,8 @@ async function TicketList({
   timeZone: string;
   /** Para la imagen descargable de cada entrada. */
   event: { title: string; when: string; venue: string } | null;
+  /** Fondos que el organizador puso a las entradas del evento. */
+  backgrounds: TicketBackground[];
 }) {
   // Persona N de M dentro de cada mesa.
   const seen = new Map<string, number>();
@@ -235,6 +241,7 @@ async function TicketList({
     tickets.map(async (ticket) => ({
       ...ticket,
       person: personOf(ticket),
+      background: pickTicketBackground(backgrounds, { sectionId: ticket.ticketType.sectionId, issuedAt: ticket.issuedAt }),
       // Si la entrada se transfirió a otra cuenta, su QR ya no se muestra aquí (lo ve su nueva dueña en "Mis entradas").
       transferred: Boolean(ownerId && ticket.customerId && ticket.customerId !== ownerId),
       // Cada tipo de entrada define cómo se lee en puerta: se muestra solo lo que el lector admite.
@@ -273,8 +280,9 @@ async function TicketList({
     <ul className="grid gap-4 sm:grid-cols-2">
       {rendered.map((ticket, i) => (
         // Boleto claro: el QR se lee mejor con fondo blanco, también en pantallas con poco brillo.
-        <li key={ticket.id} className="rounded-2xl bg-[#F5F6F8] p-5 text-center text-[#192438]">
-          <p className="text-xs uppercase tracking-wide text-[#60718B]">
+        <li key={ticket.id} className={ticketCardClass(ticket.background)}>
+          <TicketFace background={ticket.background}>
+          <p className="text-xs uppercase tracking-wide text-[var(--t-muted)]">
             {guest ? "Invitación" : `Entrada ${i + 1} de ${rendered.length}`}
           </p>
           {ticket.holderName && <p className="text-sm font-semibold">{ticket.holderName}</p>}
@@ -291,7 +299,7 @@ async function TicketList({
             </p>
           )}
           {ticket.ticketType.entryUntil && ticket.status === "VALID" && (
-            <p className="mt-1 text-sm font-bold text-[#B77900]">Válida para entrar hasta las {formatClock(ticket.ticketType.entryUntil, timeZone)}</p>
+            <p className="mt-1 text-sm font-bold text-[var(--t-amber)]">Válida para entrar hasta las {formatClock(ticket.ticketType.entryUntil, timeZone)}</p>
           )}
           {ticket.credit && ticket.credit.amount > 0 && (!ticket.person || ticket.person === 1) && (
             <p className="mx-auto mt-2 w-fit rounded-full bg-[#192438] px-3 py-1 text-xs font-semibold text-[#F5B700]">
@@ -299,30 +307,30 @@ async function TicketList({
             </p>
           )}
           {!ticket.transferred && entranceText(gates, ticket.ticketType.sectionId, ticket.ticketType.zones.map((z) => z.id)) && (
-            <p className="mt-1 text-sm font-bold text-[#16846C]">
+            <p className="mt-1 text-sm font-bold text-[var(--t-green)]">
               {entranceText(gates, ticket.ticketType.sectionId, ticket.ticketType.zones.map((z) => z.id))}
             </p>
           )}
           {!ticket.transferred && zonesText(ticket.ticketType.zones.map((z) => z.name)) && (
-            <p className="mt-1 text-sm font-bold text-[#192438]">{zonesText(ticket.ticketType.zones.map((z) => z.name))}</p>
+            <p className="mt-1 text-sm font-bold text-[var(--t-ink)]">{zonesText(ticket.ticketType.zones.map((z) => z.name))}</p>
           )}
           {!ticket.transferred && reentryText(ticket.ticketType.maxEntries) && (
-            <p className="mt-1 text-xs text-[#60718B]">{reentryText(ticket.ticketType.maxEntries)}: al salir y al volver, haz leer tu QR en la puerta.</p>
+            <p className="mt-1 text-xs text-[var(--t-muted)]">{reentryText(ticket.ticketType.maxEntries)}: al salir y al volver, haz leer tu QR en la puerta.</p>
           )}
           {ticket.transferred && (
-            <p className="my-4 rounded-lg bg-[#fff4d6] px-3 py-3 text-sm font-semibold">Esta entrada fue transferida a otra persona.</p>
+            <p className="my-4 rounded-lg bg-[#fff4d6] px-3 py-3 text-sm font-semibold text-[#192438]">Esta entrada fue transferida a otra persona.</p>
           )}
           {ticket.dynamic && (
             <div className="my-3">
               <Link href={`/entrada/${ticket.code}`} className="btn-accent inline-block">
                 Abrir entrada (QR dinámico)
               </Link>
-              <p className="mt-2 text-xs text-[#60718B]">Ábrela con internet antes de salir: el QR cambia cada 30 segundos y funciona sin señal.</p>
+              <p className="mt-2 text-xs text-[var(--t-muted)]">Ábrela con internet antes de salir: el QR cambia cada 30 segundos y funciona sin señal.</p>
             </div>
           )}
           {ticket.qr && (
             <div
-              className={`mx-auto my-3 w-48 ${ticket.status === "CANCELLED" ? "opacity-30" : ""}`}
+              className={`mx-auto my-3 w-48 ${qrBoxClass(ticket.background)} ${ticket.status === "CANCELLED" ? "opacity-30" : ""}`}
               dangerouslySetInnerHTML={{ __html: ticket.qr }}
             />
           )}
@@ -333,12 +341,21 @@ async function TicketList({
             />
           )}
           {ticket.nfc && (
-            <p className="my-2 text-xs font-semibold text-[#60718B]">
+            <p className="my-2 text-xs font-semibold text-[var(--t-muted)]">
               {ticket.qr || ticket.barcode ? "También se lee por NFC." : "Esta entrada se lee por NFC: acércala al lector."}
             </p>
           )}
           <p className="font-mono text-sm tracking-wider">{formatCode(ticket.code)}</p>
-          {ticket.status === "USED" && <p className="mt-1 text-xs font-semibold text-[#60718B]">{usedTicketText(ticket.ticketType.maxEntries)}</p>}
+          {ticket.status === "USED" && <p className="mt-1 text-xs font-semibold text-[var(--t-muted)]">{usedTicketText(ticket.ticketType.maxEntries)}</p>}
+          {ticket.status === "CANCELLED" && (
+            <p className="mt-1 text-xs font-semibold text-[var(--t-red)]">
+              {ticket.expiredAt && ticket.ticketType.entryUntil
+                ? `Venció: era válida para entrar hasta las ${formatClock(ticket.ticketType.entryUntil, timeZone)}`
+                : "Anulada"}
+            </p>
+          )}
+          </TicketFace>
+          <div className={ticketActionsClass(ticket.background)}>
           {event && (ticket.qr || ticket.barcode) && canDownloadTicketImage({ status: ticket.status, qrMode: ticket.ticketType.qrMode, accessMethods: ticket.ticketType.accessMethods, maxEntries: ticket.ticketType.maxEntries, transferredAway: ticket.transferred }) && (
             <DownloadTicketButton
               ticket={{
@@ -356,6 +373,7 @@ async function TicketList({
                   ticket.ticketType.entryUntil ? `Válida para entrar hasta las ${formatClock(ticket.ticketType.entryUntil, timeZone)}` : null,
                   reentryText(ticket.ticketType.maxEntries),
                 ].filter((l): l is string => Boolean(l)),
+                background: ticket.background,
                 qrSvg: ticket.qr,
                 barcodeSvg: ticket.barcode,
                 consumptionNote:
@@ -365,13 +383,7 @@ async function TicketList({
               }}
             />
           )}
-          {ticket.status === "CANCELLED" && (
-            <p className="mt-1 text-xs font-semibold text-[#C62842]">
-              {ticket.expiredAt && ticket.ticketType.entryUntil
-                ? `Venció: era válida para entrar hasta las ${formatClock(ticket.ticketType.entryUntil, timeZone)}`
-                : "Anulada"}
-            </p>
-          )}
+          </div>
         </li>
       ))}
     </ul>

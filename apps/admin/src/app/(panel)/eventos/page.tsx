@@ -5,7 +5,7 @@ import { CATEGORY_COLOR, CATEGORY_LABEL, formatDateTime, sellableCapacity } from
 import { EventCategory, EventStatus, onlineOnSaleWhere, operatedEventWhere, prisma } from "@ticketera/db";
 import { FilterForm } from "@/components/filter-form";
 import { PAGE_SIZE, Pager, pageFrom } from "@/components/pager";
-import { CONTROL_BADGE, EVENT_STATUS, OFF_WEB_BADGE, offWebLabel } from "@/lib/labels";
+import { CASHLESS_BADGE, CONTROL_BADGE, EVENT_STATUS, OFF_WEB_BADGE, offWebLabel } from "@/lib/labels";
 import { enterOrganizationAction } from "@/lib/actions/platform";
 import { ROLES, isGlobalView, isNightlife, requireStaff } from "@/lib/session";
 import { Help } from "@/components/help";
@@ -205,6 +205,7 @@ export default async function EventsPage({ searchParams }: Props) {
                         <span className="font-medium">{event.title}</span>
                         <span className={`badge ${state.className}`}>{event.mode === "CONTROL" && event.status === "PUBLISHED" ? "Activo" : state.text}</span>
                         {event.mode === "CONTROL" && <span className={`badge ${CONTROL_BADGE}`}>Evento de control</span>}
+                        {event.cashless && <span className={`badge ${CASHLESS_BADGE}`}>Cashless</span>}
                       </div>
                       <p className="mt-0.5 text-sm text-[var(--ink-muted)]">
                         {CATEGORY_LABEL[event.category]}
@@ -264,6 +265,7 @@ export default async function EventsPage({ searchParams }: Props) {
                       <span className="font-medium">{event.title}</span>
                       <span className={`badge ${status.className}`}>{event.mode === "CONTROL" && event.status === "PUBLISHED" ? "Activo" : status.text}</span>
                       {event.mode === "CONTROL" && <span className={`badge ${CONTROL_BADGE}`}>Evento de control</span>}
+                      {event.cashless && <span className={`badge ${CASHLESS_BADGE}`}>Cashless</span>}
                       {offWeb && <span className={`badge ${OFF_WEB_BADGE}`}>{offWeb}</span>}
                       {event.small && <span className="badge badge-highlight">Pequeño</span>}
                     </div>
@@ -321,6 +323,7 @@ export default async function EventsPage({ searchParams }: Props) {
                           <span className="flex flex-wrap gap-1.5">
                             <span className={`badge ${status.className}`}>{event.mode === "CONTROL" && event.status === "PUBLISHED" ? "Activo" : status.text}</span>
                             {event.mode === "CONTROL" && <span className={`badge ${CONTROL_BADGE}`}>Evento de control</span>}
+                            {event.cashless && <span className={`badge ${CASHLESS_BADGE}`}>Cashless</span>}
                             {offWeb && <span className={`badge ${OFF_WEB_BADGE}`}>{offWeb}</span>}
                           </span>
                         </td>
