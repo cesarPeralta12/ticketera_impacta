@@ -61,6 +61,9 @@ Con `PAYMENT_PROVIDER=directo` cualquiera puede "comprar" sin pagar: sirve para 
    ```
    Imprime una contraseña temporal una sola vez. Entra al panel con ella: te pide cambiarla.
 3. **No uses `npm run db:seed` en producción**: es la semilla de demostración y **borra todo**.
+   Para borrar los datos de prueba y quedarte solo con iPass y tu cuenta de dueño: haz una copia de la base (*Backups → Backup Now*) y,
+   en la terminal de la app del sitio, corre `npm run db:clean`. Muestra lo que hay y las cuentas de dueño, sin borrar nada, y dice qué
+   escribir para borrar. No se puede deshacer.
 4. En el panel: crea los organizadores (*Organizadores*), sus recintos y eventos, y los porteros (*Usuarios*), asignándoles función y puerta.
 
 ## 4. Revisión después de desplegar
