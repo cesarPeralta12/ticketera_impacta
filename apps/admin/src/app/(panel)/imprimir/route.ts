@@ -92,6 +92,10 @@ export async function GET(req: Request) {
   // En un lote, «Sin el diseño de fondo» (arte=0); en una función o una importación, el que se eligió (vacío: ninguno).
   const chosen = q("diseno");
   const blank = q("arte") === "0" || chosen === "";
+  // El elegido tiene que ser de este evento (todas las entradas de una impresión son del mismo).
+  if (chosen && (await prisma.ticketArt.count({ where: { id: chosen, eventId: tickets[0]!.session.eventId } })) === 0) {
+    return Response.json({ error: "Ese diseño no es de este evento. Vuelve a la función y elige otro." }, { status: 404 });
+  }
   const artOf = (t: (typeof tickets)[number]) => (blank ? null : (t.printBatch?.artId ?? chosen ?? null));
   const arts = await prisma.ticketArt.findMany({
     where: { organizationId: staff.organization.id, id: { in: [...new Set(tickets.map(artOf))].filter((id) => id !== null) } },

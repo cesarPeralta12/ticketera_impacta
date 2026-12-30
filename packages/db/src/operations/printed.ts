@@ -82,8 +82,8 @@ export async function createPrintBatchTx(tx: Tx, input: PrintBatchInput) {
   const firstNumber = Math.max(0, ...previous.filter((b) => b.prefix === prefix).map((b) => b.firstNumber + b.quantity - 1)) + 1;
 
   if (input.artId) {
-    const art = await tx.ticketArt.findFirst({ where: { id: input.artId, organizationId: type.session.event.organizationId } });
-    if (!art) throw new DomainError("INVALID_ITEMS", "Diseño de entrada no encontrado.");
+    const art = await tx.ticketArt.findFirst({ where: { id: input.artId, eventId: type.session.eventId }, select: { id: true } });
+    if (!art) throw new DomainError("INVALID_ITEMS", "Ese diseño no es de este evento.");
   }
 
   const batch = await tx.printBatch.create({

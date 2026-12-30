@@ -737,7 +737,7 @@ export default async function SessionPage({ params, searchParams }: Props) {
         </div>
       )}
 
-      {tab === "impresas" && !guestList && <PrintedCard session={session} organizationId={staff.organization.id} />}
+      {tab === "impresas" && !guestList && <PrintedCard session={session} />}
 
       {tab === "mas" && (
         <div className="grid items-start gap-6 lg:grid-cols-2">

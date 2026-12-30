@@ -14,18 +14,16 @@ import { Help } from "@/components/help";
  */
 export async function PrintedCard({
   session,
-  organizationId,
 }: {
   session: {
     id: string;
     eventId: string;
     ticketTypes: { id: string; name: string; unitAmount: number; currency: string; kind: string; qrMode: string; section: { seatingMode: string } | null }[];
   };
-  organizationId: string;
 }) {
   const [batches, arts] = await Promise.all([
     listPrintBatches(session.id),
-    prisma.ticketArt.findMany({ where: { organizationId }, orderBy: { createdAt: "desc" }, select: { id: true, name: true } }),
+    prisma.ticketArt.findMany({ where: { eventId: session.eventId }, orderBy: { createdAt: "desc" }, select: { id: true, name: true } }),
   ]);
   // Se imprimen entradas generales de QR fijo (no butacas, mesas ni QR dinámico).
   const printable = session.ticketTypes.filter((t) => t.kind === "ENTRY" && t.qrMode === "STATIC" && t.section?.seatingMode !== "RESERVED");
@@ -123,7 +121,7 @@ export async function PrintedCard({
       )}
 
       <details>
-        <summary className="cursor-pointer text-sm font-medium text-[var(--accent)]">Diseños de entrada ({arts.length})</summary>
+        <summary className="cursor-pointer text-sm font-medium text-[var(--accent)]">Diseños de este evento ({arts.length})</summary>
         <ActionForm action={uploadTicketArtAction} resetOnSuccess className="mt-3 flex flex-wrap items-end gap-3">
           <input type="hidden" name="back" value={`/eventos/${session.eventId}/funciones/${session.id}`} />
           <label className="label">
@@ -151,7 +149,7 @@ export async function PrintedCard({
             </label>
           )}
           <p className="basis-full text-xs text-[var(--ink-dim)]">
-            Se dibuja de fondo en la entrada y encima van el QR, la serie y los datos (sobre un recuadro blanco para que se lean).
+            Solo sale en este evento. Se dibuja de fondo en la entrada y encima van el QR, la serie y los datos (sobre un recuadro blanco para que se lean).
             Para la imprenta, prepara el arte a 200 × 80 mm más 2 mm de sangrado. Si pesa más de {fileSizeLabel(UPLOAD_MAX_BYTES.ticketArt)}, se achica sola.
           </p>
         </ActionForm>

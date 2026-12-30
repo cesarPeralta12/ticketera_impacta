@@ -531,6 +531,7 @@ model Event {
   promoCodes          PromoCode[]
   promoters           PromoterAssignment[]
   promoAssets         EventPromoAsset[]
+  ticketArts          TicketArt[]
   salesAssignments    SalesAssignment[]
   createdAt           DateTime             @default(now())
   updatedAt           DateTime             @updatedAt
@@ -1425,15 +1426,20 @@ model EventImage {
 model TicketArt {
   id             String   @id @default(cuid())
   organizationId String
+  /// Su evento: solo se ofrece en sus funciones y se borra con él. Null: subido antes de que cada diseño fuera de un
+  /// evento y sin usar en ningún lote; no se ofrece en ninguno.
+  eventId        String?
   name           String
   mimeType       String
   data           Bytes
   createdAt      DateTime @default(now())
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  event        Event?       @relation(fields: [eventId], references: [id], onDelete: Cascade)
   batches      PrintBatch[]
 
   @@index([organizationId])
+  @@index([eventId])
 }
 
 // ───────────────────────── Importación desde Excel ─────────────────────────

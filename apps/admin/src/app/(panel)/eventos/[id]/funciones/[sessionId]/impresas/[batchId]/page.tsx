@@ -36,7 +36,7 @@ export default async function PrintBatchPage({ params, searchParams }: Props) {
   // Un lote puede tener cientos de entradas: la lista va de a 50.
   const page = pageFrom((await searchParams).pagina, Math.ceil(batch.tickets.length / PAGE_SIZE));
   const pageTickets = batch.tickets.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
-  const arts = await prisma.ticketArt.findMany({ where: { organizationId: staff.organization.id }, orderBy: { createdAt: "desc" }, select: { id: true, name: true } });
+  const arts = await prisma.ticketArt.findMany({ where: { eventId: id }, orderBy: { createdAt: "desc" }, select: { id: true, name: true } });
   const tz = batch.session.venue.timezone;
   const money = (v: number) => formatMoney(v, batch.currency);
   const first = formatSerial(batch.prefix, batch.firstNumber);
@@ -190,7 +190,7 @@ export default async function PrintBatchPage({ params, searchParams }: Props) {
             Guardar diseño
           </button>
           {arts.length === 0 && (
-            <p className="basis-full text-xs text-[var(--ink-dim)]">Todavía no subiste diseños: se suben en la función, pestaña Impresas, &ldquo;Diseños de entrada&rdquo;.</p>
+            <p className="basis-full text-xs text-[var(--ink-dim)]">Este evento todavía no tiene diseños: se suben en la función, pestaña Impresas, &ldquo;Diseños de este evento&rdquo;.</p>
           )}
         </ActionForm>
         <form action="/imprimir" method="get" target="_blank" className="flex flex-wrap items-end gap-3">

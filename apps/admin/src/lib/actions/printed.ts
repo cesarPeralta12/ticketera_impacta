@@ -164,9 +164,14 @@ export async function settleSellerAction(_prev: FormState, formData: FormData): 
 
 const ART_TYPES = ["image/png", "image/jpeg"];
 
-/** Sube el arte de la entrada (PNG o JPG): se dibuja de fondo y encima van el QR, la serie y los datos. */
+/** Sube el arte de las entradas de un evento (PNG o JPG): se dibuja de fondo y encima van el QR, la serie y los datos. */
 export async function uploadTicketArtAction(_prev: FormState, formData: FormData): Promise<FormState> {
   const staff = await requireEditor();
+  const session = await prisma.eventSession.findFirst({
+    where: { id: String(formData.get("sessionId") ?? ""), event: { organizationId: staff.organization.id } },
+    select: { id: true, eventId: true },
+  });
+  if (!session) return { error: "Función no encontrada." };
   const file = formData.get("art");
   const name = String(formData.get("name") ?? "").trim() || "Diseño";
   if (!(file instanceof File) || file.size === 0) return { fieldErrors: { art: "Elige una imagen PNG o JPG." } };
@@ -178,14 +183,13 @@ export async function uploadTicketArtAction(_prev: FormState, formData: FormData
   const isJpg = bytes[0] === 0xff && bytes[1] === 0xd8;
   if (!(isPng || isJpg)) return { fieldErrors: { art: "El archivo no es una imagen PNG o JPG válida." } };
   const art = await prisma.ticketArt.create({
-    data: { organizationId: staff.organization.id, name: name.slice(0, 60), mimeType: isPng ? "image/png" : "image/jpeg", data: bytes },
+    data: { organizationId: staff.organization.id, eventId: session.eventId, name: name.slice(0, 60), mimeType: isPng ? "image/png" : "image/jpeg", data: bytes },
   });
-  await logAudit({ actorType: "staff", actorId: staff.id, action: "print.art.upload", entity: "TicketArt", entityId: art.id });
+  await logAudit({ actorType: "staff", actorId: staff.id, action: "print.art.upload", entity: "TicketArt", entityId: art.id, data: { eventId: session.eventId } });
   // Los lotes de esta función que estaban en blanco lo toman ya: si no, al volver a imprimirlos seguían saliendo sin él.
-  const sessionId = String(formData.get("sessionId") ?? "");
   const { count } =
-    sessionId && formData.get("applyToBatches") === "on"
-      ? await prisma.printBatch.updateMany({ where: { sessionId, artId: null, session: { event: { organizationId: staff.organization.id } } }, data: { artId: art.id } })
+    formData.get("applyToBatches") === "on"
+      ? await prisma.printBatch.updateMany({ where: { sessionId: session.id, artId: null }, data: { artId: art.id } })
       : { count: 0 };
   const back = String(formData.get("back") ?? "");
   if (back.startsWith("/")) revalidatePath(back);
@@ -199,8 +203,8 @@ export async function setPrintBatchArtAction(_prev: FormState, formData: FormDat
   const batch = await ownBatch(staff, String(formData.get("batchId") ?? ""));
   if (!batch) return { error: "Lote no encontrado." };
   const artId = String(formData.get("artId") ?? "") || null;
-  const art = artId ? await prisma.ticketArt.findFirst({ where: { id: artId, organizationId: staff.organization.id }, select: { id: true, name: true } }) : null;
-  if (artId && !art) return { error: "Ese diseño ya no existe." };
+  const art = artId ? await prisma.ticketArt.findFirst({ where: { id: artId, eventId: batch.session.eventId }, select: { id: true, name: true } }) : null;
+  if (artId && !art) return { error: "Ese diseño no es de este evento." };
   await prisma.printBatch.update({ where: { id: batch.id }, data: { artId: art?.id ?? null } });
   await logAudit({ actorType: "staff", actorId: staff.id, action: "print.batch.art", entity: "PrintBatch", entityId: batch.id, data: { artId: art?.id ?? null } });
   revalidatePath(batchPath(batch));

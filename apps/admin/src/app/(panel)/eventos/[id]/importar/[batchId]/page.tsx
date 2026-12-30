@@ -33,7 +33,7 @@ export default async function ImportBatchPage({ params }: Props) {
   const currency = staff.organization.currency;
   const status = IMPORT_STATUS[batch.status];
   const editable = !staff.readOnly;
-  const arts = await prisma.ticketArt.findMany({ where: { organizationId: staff.organization.id }, orderBy: { createdAt: "desc" }, select: { id: true, name: true } });
+  const arts = await prisma.ticketArt.findMany({ where: { eventId: event.id }, orderBy: { createdAt: "desc" }, select: { id: true, name: true } });
   // Evento de control: se cargan accesos con su código, sin cobro y sin enviar nada a nadie.
   const control = event.mode === "CONTROL";
   const noun = control ? { one: "acceso", many: "accesos", Many: "Accesos", type: "Tipo de acceso" } : { one: "entrada", many: "entradas", Many: "Entradas", type: "Tipo de entrada" };

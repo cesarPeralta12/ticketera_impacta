@@ -6,6 +6,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { randomCode } from "@ticketera/core";
 import { prisma } from "../src/client";
 import { scanTicket } from "../src/operations/access";
+import { deleteEventCompletely } from "../src/operations/event-delete";
 import { getDoorDownload } from "../src/operations/mobile";
 import { getSessionAvailability } from "../src/operations/orders";
 import { createPrintBatch, getPrintBatchReport, movePrintedTickets, settlePrintedSeller } from "../src/operations/printed";
@@ -111,5 +112,40 @@ describe("lote de entradas impresas", () => {
     await expect(createPrintBatch({ sessionId: session.id, ticketTypeId: seated.id, quantity: 1, mode: "ACTIVATE_ON_SALE", staffId: s.id })).rejects.toMatchObject({
       code: "INVALID_ITEMS",
     });
+  });
+});
+
+describe("diseño de fondo", () => {
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+
+  it("es de un solo evento: otro evento de la misma organización no lo puede usar", async () => {
+    const { session, type, staff: s } = await setup();
+    const other = await setup();
+    const { organizationId } = await prisma.event.findUniqueOrThrow({ where: { id: session.eventId } });
+    // Los dos eventos en la misma organización, que es donde se mezclaban.
+    await prisma.event.update({ where: { id: other.session.eventId }, data: { organizationId } });
+    const art = await prisma.ticketArt.create({ data: { organizationId, eventId: session.eventId, name: "Duki", mimeType: "image/png", data: png } });
+
+    const input = { quantity: 2, mode: "ACTIVATE_ON_SALE" as const, artId: art.id };
+    const batch = await createPrintBatch({ ...input, sessionId: session.id, ticketTypeId: type.id, staffId: s.id });
+    expect(batch.artId).toBe(art.id);
+    await expect(createPrintBatch({ ...input, sessionId: other.session.id, ticketTypeId: other.type.id, staffId: s.id })).rejects.toMatchObject({
+      code: "INVALID_ITEMS",
+      message: "Ese diseño no es de este evento.",
+    });
+    expect(await prisma.printBatch.count({ where: { sessionId: other.session.id } })).toBe(0);
+  });
+
+  it("se borra con su evento y no toca los de otros", async () => {
+    const { session } = await setup();
+    const { session: kept } = await setup();
+    const arts = await Promise.all(
+      [session, kept].map(async (x) => {
+        const { organizationId } = await prisma.event.findUniqueOrThrow({ where: { id: x.eventId } });
+        return prisma.ticketArt.create({ data: { organizationId, eventId: x.eventId, name: "Arte", mimeType: "image/png", data: png } });
+      }),
+    );
+    await deleteEventCompletely(session.eventId);
+    expect((await prisma.ticketArt.findMany({ where: { id: { in: arts.map((a) => a.id) } } })).map((a) => a.eventId)).toEqual([kept.eventId]);
   });
 });
