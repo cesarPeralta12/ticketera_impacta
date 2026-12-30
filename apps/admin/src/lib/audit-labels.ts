@@ -25,6 +25,7 @@ export const AUDIT_ACTION_LABEL: Record<string, string> = {
   "staff.deactivate": "Cuenta desactivada",
   "staff.password": "Cambio de contraseña",
   "staff.temp_password": "Contraseña temporal nueva (lista de accesos)",
+  "staff.identity": "Nombre o correo de una cuenta cambiado",
   "staff.move": "Cuenta pasada a otra organización",
   "client.team": "Equipo de un cliente cambiado",
   "system.clean": "Sistema dejado limpio: se borró todo menos la cuenta de dueño",

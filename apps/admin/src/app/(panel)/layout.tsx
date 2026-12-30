@@ -435,6 +435,11 @@ export default async function PanelLayout({ children }: { children: ReactNode })
               {staff.readOnly && staff.role !== "CASHIER" ? "Solo lectura" : ROLE_LABEL[staff.role]}
               {staff.viewingAs ? " · iPass" : ""}
             </p>
+            {staff.platform && (
+              <Link href={`/usuarios/${staff.id}`} className="mt-1 hidden text-xs text-[var(--side-dim)] hover:text-[var(--side-ink)] md:block">
+                Mi nombre y correo
+              </Link>
+            )}
             <Link href="/cuenta/contrasena" className="mt-1 hidden text-xs text-[var(--side-dim)] hover:text-[var(--side-ink)] md:block">
               Cambiar contraseña
             </Link>

@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { formatDateTime, utcToZonedInput } from "@ticketera/core";
 import { canMoveAccount, prisma, teamEventWhere } from "@ticketera/db";
+import { AccountIdentityCard } from "@/components/account-identity";
 import { AccountMoveNotice, AccountOwnerCard } from "@/components/account-owner";
 import { ActionForm } from "@/components/action-form";
 import { assignDoorAction, revokeDeviceAction, unassignDoorAction, updateDoorRedeemAction } from "@/lib/actions/door";
@@ -175,6 +176,8 @@ export default async function OperatorPage({ params }: { params: Promise<{ userI
             : "Esta cuenta no necesita asignaciones: las usan los porteros, cajeros, barra y promotores."}
         </p>
       )}
+
+      <AccountIdentityCard staff={staff} account={{ id: userId, name: member.user.name, email: member.user.email, role: member.role, platform: member.organization.isPlatform }} />
 
       {canMove && <AccountOwnerCard userId={userId} role={member.role} organization={member.organization} />}
 

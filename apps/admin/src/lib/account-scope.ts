@@ -13,6 +13,16 @@ export function canManageRole(staff: Staff, role: StaffRole): boolean {
 }
 
 /**
+ * ¿Puede cambiarle el nombre y el correo? Quien maneja el correo de una cuenta puede entrar en ella, así que los de otro
+ * dueño o administrador de iPass solo los cambia un dueño. Los propios, cada uno.
+ */
+export function canEditIdentity(staff: Staff, account: { id: string; role: StaffRole; platform: boolean }): boolean {
+  if (account.id === staff.id) return true;
+  if (!canManageRole(staff, account.role)) return false;
+  return staff.role === "OWNER" || !account.platform || STAFF_ROLES.includes(account.role) || account.role === "CLIENT";
+}
+
+/**
  * La organización de la cuenta `userId` que `staff` puede administrar, o null si no puede. iPass administra las
  * cuentas de todos los organizadores sin "entrar" en ellos (usa la organización a la que pertenece la cuenta); un
  * organizador, solo las de la suya.

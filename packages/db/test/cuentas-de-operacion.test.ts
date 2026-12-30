@@ -5,7 +5,8 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { randomCode } from "@ticketera/core";
 import { prisma } from "../src/client";
-import { changeStaffPassword, createStaffUser, moveStaffAccount, renewTemporaryPasswords, verifyStaffCredentials } from "../src/operations/accounts";
+import { changeStaffPassword, createStaffUser, moveStaffAccount, renewTemporaryPasswords, updateStaffIdentity, verifyStaffCredentials } from "../src/operations/accounts";
+import { requestStaffPasswordReset, resetStaffPassword } from "../src/operations/email-tokens";
 import { authenticateDevice, getDoorAssignments, startDeviceSession } from "../src/operations/mobile";
 import { SIMULATED_PROVIDER, assignPromoter, promoterEvents, sellAsPromoter } from "../src/operations/promoters";
 import { salesAccess } from "../src/operations/sales-scope";
@@ -167,5 +168,36 @@ describe("lista de accesos", () => {
     expect(await verifyStaffCredentials(foreign.email, TEMP)).not.toBeNull();
     // iPass (sin límite de organización) sí puede con las de cualquiera.
     expect(await renewTemporaryPasswords({ userIds: [foreign.id], organizationId: null })).toHaveLength(1);
+  });
+});
+
+describe("nombre y correo de una cuenta", () => {
+  it("cambia los dos: entra con el correo nuevo y la misma contraseña, y el anterior ya no sirve", async () => {
+    const org = await organization();
+    const user = await account(org.id, "CASHIER");
+    const email = `nuevo-${randomCode(6).toLowerCase()}@prueba.test`;
+    const link = await requestStaffPasswordReset(user.email);
+    if (link.status !== "SENT") throw new Error("sin enlace");
+    expect(await updateStaffIdentity({ userId: user.id, name: "  Admin iPass ", email: ` ${email.toUpperCase()} ` })).toEqual({ ok: true, emailChanged: true, nameChanged: true });
+    expect(await verifyStaffCredentials(email, TEMP)).toMatchObject({ id: user.id, name: "Admin iPass", email });
+    expect(await verifyStaffCredentials(user.email, TEMP)).toBeNull();
+    // El enlace que ya se había enviado al correo anterior no puede abrir la cuenta.
+    expect(await resetStaffPassword(link.token, "OtraClave2026")).toMatchObject({ ok: false, reason: "INVALID_LINK" });
+  });
+
+  it("para el correo propio pide la contraseña; para el nombre, no", async () => {
+    const user = await account((await organization()).id, "ADMIN");
+    const email = `propio-${randomCode(6).toLowerCase()}@prueba.test`;
+    expect(await updateStaffIdentity({ userId: user.id, name: "Otro nombre", email, password: "equivocada" })).toEqual({ ok: false, reason: "WRONG_PASSWORD" });
+    expect(await updateStaffIdentity({ userId: user.id, name: "Otro nombre", email: user.email, password: "" })).toEqual({ ok: true, emailChanged: false, nameChanged: true });
+    expect(await updateStaffIdentity({ userId: user.id, name: "Otro nombre", email, password: TEMP })).toMatchObject({ ok: true, emailChanged: true });
+  });
+
+  it("no deja usar el correo de otra cuenta, y no cambia nada", async () => {
+    const org = await organization();
+    const [one, two] = [await account(org.id, "OPERATOR"), await account(org.id, "OPERATOR")];
+    expect(await updateStaffIdentity({ userId: one.id, name: "Cambiado", email: two.email })).toEqual({ ok: false, reason: "EMAIL_TAKEN" });
+    expect(await prisma.staffUser.findUniqueOrThrow({ where: { id: one.id }, select: { name: true, email: true } })).toEqual({ name: one.name, email: one.email });
+    expect(await updateStaffIdentity({ userId: "no-existe", name: "Nadie", email: "nadie@prueba.test" })).toEqual({ ok: false, reason: "NOT_FOUND" });
   });
 });

@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { DEFAULT_TIMEZONE, commissionLabel, formatCode, formatDateTime, formatMoney } from "@ticketera/core";
 import { listPromoCodes, prisma, promoterEvents, promoterSales } from "@ticketera/db";
+import { AccountIdentityCard } from "@/components/account-identity";
 import { AccountMoveNotice, AccountOwnerCard } from "@/components/account-owner";
 import { ActionForm } from "@/components/action-form";
 import { CopyButton } from "@/components/copy-button";
@@ -315,6 +316,8 @@ export default async function PromoterPage({ params }: { params: Promise<{ userI
           </table>
         )}
       </section>
+
+      <AccountIdentityCard staff={staff} account={{ id: promoter.id, name: promoter.name, email: promoter.email, role: "PROMOTER", platform: organization.isPlatform }} />
 
       {staff.platform && <AccountOwnerCard userId={promoter.id} role="PROMOTER" organization={organization} />}
     </div>

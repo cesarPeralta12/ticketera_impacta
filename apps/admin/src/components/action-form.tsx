@@ -78,6 +78,8 @@ export function ActionForm({
   return (
     <form
       ref={formRef}
+      // Enviado antes de que cargue la página, el navegador usaría GET y dejaría los campos (también una contraseña) en la dirección.
+      method="post"
       onSubmit={onSubmit}
       onInput={() => setDirty(true)}
       className={className}

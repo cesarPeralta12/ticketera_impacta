@@ -164,6 +164,30 @@ export async function changeStaffPassword(userId: string, current: string, next:
 }
 
 /**
+ * Cambia el nombre y el correo de una cuenta del panel; su contraseña y sus sesiones siguen igual. Con otro correo, los
+ * enlaces de recuperación ya enviados al anterior dejan de valer. `password`: la persona cambia el suyo y lo confirma.
+ */
+export async function updateStaffIdentity(input: { userId: string; name: string; email: string; password?: string }) {
+  const [name, email] = [input.name.trim(), input.email.trim().toLowerCase()];
+  const staff = await prisma.staffUser.findUnique({ where: { id: input.userId }, select: { name: true, email: true, passwordHash: true } });
+  if (!staff) return { ok: false as const, reason: "NOT_FOUND" as const };
+  const emailChanged = email !== staff.email;
+  if (emailChanged && input.password !== undefined && !(await passwordMatches(input.password, staff.passwordHash))) {
+    return { ok: false as const, reason: "WRONG_PASSWORD" as const };
+  }
+  try {
+    await prisma.$transaction([
+      prisma.staffUser.update({ where: { id: input.userId }, data: { name, email, ...(emailChanged ? { emailVerified: false } : {}) } }),
+      ...(emailChanged ? [prisma.emailToken.deleteMany({ where: { staffUserId: input.userId, usedAt: null } })] : []),
+    ]);
+  } catch (error) {
+    if (isUniqueViolation(error)) return { ok: false as const, reason: "EMAIL_TAKEN" as const };
+    throw error;
+  }
+  return { ok: true as const, emailChanged, nameChanged: name !== staff.name };
+}
+
+/**
  * "Cerrar todas las sesiones" de una cuenta: las sesiones web dejan de valer (versión de sesión) y, si es
  * personal del panel, también los teléfonos con la app de puerta. `exceptDeviceTokenId` conserva uno.
  */

@@ -231,7 +231,17 @@ export default async function UsersPage({ searchParams }: Props) {
                   {members.map((m) => (
                     <tr key={m.id} className="max-sm:flex max-sm:flex-wrap max-sm:items-center max-sm:gap-x-4 max-sm:gap-y-1 max-sm:px-4 max-sm:py-3">
                       <td className="px-5 py-3 max-sm:p-0">
-                        <p className="font-medium">{m.user.name}</p>
+                        {manageable(m.role) ? (
+                          <Link
+                            href={`/${m.role === "PROMOTER" ? "promotores" : "usuarios"}/${m.userId}`}
+                            className="font-medium underline decoration-[var(--border)] underline-offset-4 hover:decoration-current"
+                            title="Abrir la cuenta: cambiar su nombre o su correo"
+                          >
+                            {m.user.name}
+                          </Link>
+                        ) : (
+                          <p className="font-medium">{m.user.name}</p>
+                        )}
                         <p className="font-mono text-xs text-[var(--ink-dim)]">{m.user.email}</p>
                       </td>
                       <td className="px-5 py-3 max-sm:p-0">

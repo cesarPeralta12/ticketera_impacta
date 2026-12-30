@@ -3,9 +3,9 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { slugify } from "@ticketera/core";
-import { DomainError, MIN_PASSWORD_LENGTH, StaffRole, createStaffUser, moveStaffAccount, pendingAccessWhere, prisma, renewTemporaryPasswords, revokeAllSessions } from "@ticketera/db";
+import { DomainError, MIN_PASSWORD_LENGTH, StaffRole, createStaffUser, moveStaffAccount, pendingAccessWhere, prisma, renewTemporaryPasswords, revokeAllSessions, updateStaffIdentity } from "@ticketera/db";
 import { formObject, zodErrors, type FormState } from "@/lib/forms";
-import { STAFF_ROLES, accountOrganizationId, canManageRole } from "@/lib/account-scope";
+import { STAFF_ROLES, accountOrganizationId, canEditIdentity, canManageRole } from "@/lib/account-scope";
 import { ROLE_LABEL } from "@/lib/labels";
 import { ROLES, isGlobalView, requireAccountAdmin, requireEditor, requirePlatform } from "@/lib/session";
 import { logAudit } from "@/lib/audit";
@@ -82,6 +82,44 @@ export async function createStaffAction(_prev: FormState, formData: FormData): P
   if (parsed.data.role === "BAR") return { ok: true, message: "Cuenta creada. Ahora toca «Noches que atiende» en su fila para asignarle las noches." };
   if (parsed.data.role === "PROMOTER") return { ok: true, message: "Cuenta creada. Asígnale eventos y comisión en Promotores." };
   return { ok: true };
+}
+
+const identitySchema = staffSchema.pick({ name: true, email: true }).extend({ userId: z.string().min(1), password: z.string().max(200).optional() });
+
+/** Cambia el nombre y el correo de una cuenta (la propia o una que administra). */
+export async function updateAccountIdentityAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  const staff = await requireAccountAdmin();
+  const parsed = identitySchema.safeParse(formObject(formData));
+  if (!parsed.success) return zodErrors(parsed.error);
+  const { userId, name, email, password } = parsed.data;
+  const organizationId = await accountOrganizationId(staff, userId);
+  const target = organizationId
+    ? await prisma.membership.findFirst({ where: { userId, organizationId }, select: { role: true, organization: { select: { isPlatform: true } } } })
+    : null;
+  if (!target) return { error: "Usuario no encontrado." };
+  if (!canEditIdentity(staff, { id: userId, role: target.role, platform: target.organization.isPlatform })) {
+    return { error: "Solo un dueño de iPass puede cambiar el nombre o el correo de esa cuenta." };
+  }
+  const result = await updateStaffIdentity({ userId, name, email, ...(userId === staff.id ? { password: password ?? "" } : {}) });
+  if (!result.ok) {
+    if (result.reason === "EMAIL_TAKEN") return { fieldErrors: { email: "Ya existe una cuenta con ese correo." } };
+    if (result.reason === "WRONG_PASSWORD") return { fieldErrors: { password: password ? "Esa no es tu contraseña." : "Para cambiar tu correo, escribe tu contraseña." } };
+    return { error: "Usuario no encontrado." };
+  }
+  if (result.nameChanged || result.emailChanged) {
+    await logAudit({
+      actorType: "staff",
+      actorId: staff.id,
+      action: "staff.identity",
+      entity: "StaffUser",
+      entityId: userId,
+      data: { name: result.nameChanged, email: result.emailChanged },
+      severity: result.emailChanged ? "warn" : "info",
+    });
+  }
+  // El nombre sale en el menú de todo el panel.
+  revalidatePath("/", "layout");
+  return { ok: true, message: result.emailChanged ? `Guardado. Desde ahora entra con ${email}.` : "Guardado." };
 }
 
 /** Desactivar corta el acceso de inmediato: requireStaff() lo verifica en cada request. */
