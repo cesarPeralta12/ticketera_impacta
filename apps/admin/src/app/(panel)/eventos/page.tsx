@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { connection } from "next/server";
 import { CATEGORY_COLOR, CATEGORY_LABEL, formatDateTime, sellableCapacity } from "@ticketera/core";
-import { EventCategory, EventStatus, onlineOnSaleWhere, prisma } from "@ticketera/db";
+import { EventCategory, EventStatus, onlineOnSaleWhere, operatedEventWhere, prisma } from "@ticketera/db";
 import { FilterForm } from "@/components/filter-form";
 import { PAGE_SIZE, Pager, pageFrom } from "@/components/pager";
 import { CONTROL_BADGE, EVENT_STATUS, OFF_WEB_BADGE, offWebLabel } from "@/lib/labels";
@@ -13,7 +13,7 @@ import { CreateEventCta } from "@/components/create-event-cta";
 
 export const metadata: Metadata = { title: "Eventos" };
 
-type Props = { searchParams: Promise<{ q?: string; estado?: string; tipo?: string; desde?: string; hasta?: string; org?: string; pagina?: string; propios?: string }> };
+type Props = { searchParams: Promise<{ q?: string; estado?: string; tipo?: string; desde?: string; hasta?: string; org?: string; pagina?: string; propios?: string; ipass?: string }> };
 
 export default async function EventsPage({ searchParams }: Props) {
   await connection();
@@ -56,6 +56,20 @@ export default async function EventsPage({ searchParams }: Props) {
       ...onSaleCount,
     },
   });
+  // Un organizador que también es cliente de iPass mira aquí los eventos que iPass le maneja.
+  const operatedWhere = { AND: [operatedEventWhere(staff.organization.id), filters, ...(q ? [{ title: { contains: q, mode: "insensitive" as const } }] : [])] };
+  const operatedTotal = staff.organization.isPlatform ? 0 : await prisma.event.count({ where: operatedWhere });
+  const operatedPage = pageFrom(sp.ipass, Math.ceil(operatedTotal / PAGE_SIZE));
+  const operated =
+    operatedTotal === 0
+      ? []
+      : await prisma.event.findMany({
+          where: operatedWhere,
+          orderBy: { createdAt: "desc" },
+          take: PAGE_SIZE,
+          skip: (operatedPage - 1) * PAGE_SIZE,
+          include: { sessions: { where: { cancelledAt: null }, orderBy: { startsAt: "asc" }, include: { venue: { select: { name: true, timezone: true } }, _count: { select: { tickets: { where: { status: { in: ["VALID", "USED"] } } } } } } } },
+        });
   // Impacta ve también los eventos de todos los organizadores (para abrirlos, entra en el organizador).
   const othersWhere = {
     organizationId: sp.org ? sp.org : { not: staff.organization.id },
@@ -88,7 +102,7 @@ export default async function EventsPage({ searchParams }: Props) {
       <div className="flex items-end justify-between gap-4">
         <div>
           <p className="eyebrow">
-            {ownTotal} {isNightlife(staff) ? "noche(s)" : "evento(s)"}
+            {ownTotal + operatedTotal} {isNightlife(staff) ? "noche(s)" : "evento(s)"}
           </p>
           <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">
             {isGlobalView(staff) ? "Eventos de iPass" : isNightlife(staff) ? "Noches" : "Eventos"}
@@ -173,7 +187,46 @@ export default async function EventsPage({ searchParams }: Props) {
         </label>
       </FilterForm>
 
-      {events.length === 0 && filtered ? (
+      {operatedTotal > 0 && (
+        <section className="space-y-2">
+          <h2 className="eyebrow">Los maneja iPass para {staff.organization.name} ({operatedTotal})</h2>
+          <p className="text-sm text-[var(--ink-muted)]">Ves sus ventas, ingresos y reportes. Los cambios los hace iPass.</p>
+          <ul className="flex flex-col gap-2.5">
+            {operated.map((event) => {
+              const first = event.sessions[0];
+              const issued = event.sessions.reduce((sum, s) => sum + s._count.tickets, 0);
+              const state = EVENT_STATUS[event.status];
+              const color = CATEGORY_COLOR[event.category] ?? CATEGORY_COLOR.OTRO;
+              return (
+                <li key={event.id}>
+                  <Link href={`/cliente/${event.id}`} style={{ borderLeft: `4px solid ${color}` }} className="card flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+                    <div className="min-w-0 flex-1 basis-72">
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                        <span className="font-medium">{event.title}</span>
+                        <span className={`badge ${state.className}`}>{event.mode === "CONTROL" && event.status === "PUBLISHED" ? "Activo" : state.text}</span>
+                        {event.mode === "CONTROL" && <span className={`badge ${CONTROL_BADGE}`}>Evento de control</span>}
+                      </div>
+                      <p className="mt-0.5 text-sm text-[var(--ink-muted)]">
+                        {CATEGORY_LABEL[event.category]}
+                        {first && ` · ${first.venue.name}`}
+                      </p>
+                    </div>
+                    <div className="text-right font-mono text-xs text-[var(--ink-dim)]">
+                      <p>{first ? `${event.sessions.length} función(es) · ${formatDateTime(first.startsAt, first.venue.timezone)}` : "sin funciones"}</p>
+                      <p>{event.mode === "CONTROL" ? `${issued} accesos cargados` : `${issued} entradas`}</p>
+                    </div>
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+          <Pager path="/eventos" param="ipass" params={{ q, estado: status, tipo: category, desde: sp.desde, hasta: sp.hasta, org: sp.org, propios: sp.propios, pagina: sp.pagina }} page={operatedPage} total={operatedTotal} />
+        </section>
+      )}
+
+      {operatedTotal > 0 && events.length > 0 && <h2 className="eyebrow">Propios de {staff.organization.name} ({ownTotal})</h2>}
+
+      {events.length === 0 && operatedTotal > 0 ? null : events.length === 0 && filtered ? (
         <p className="card p-6 text-center text-[var(--ink-muted)]">Ningún evento propio coincide con la búsqueda.</p>
       ) : events.length === 0 ? (
         <div className="card border-dashed p-8 text-center">

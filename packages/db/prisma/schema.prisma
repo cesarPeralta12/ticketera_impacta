@@ -56,6 +56,8 @@ model Organization {
   venues      Venue[]
   events      Event[]
   clients     Client[]
+  /// Los clientes de iPass que son esta misma empresa: su equipo trabaja los eventos que iPass les opera.
+  teamOf      Client[]           @relation("ClientTeam")
 }
 
 /// Cliente u organizador de IMPACTA: dueño de uno o varios eventos. Sus usuarios (rol CLIENT)
@@ -70,11 +72,17 @@ model Client {
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
-  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  events       Event[]
-  memberships  Membership[]
+  /// El organizador que es esta misma empresa: sus cuentas (administrador, porteros, cajeros, barra, promotores) trabajan
+  /// los eventos de este cliente sin dejar de ser suyas. Vacío: el cliente no tiene equipo propio en iPass.
+  teamOrganizationId String?
+
+  organization     Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  teamOrganization Organization? @relation("ClientTeam", fields: [teamOrganizationId], references: [id], onDelete: SetNull)
+  events           Event[]
+  memberships      Membership[]
 
   @@unique([organizationId, name])
+  @@index([teamOrganizationId])
 }
 
 /// Usuario del panel: organizador, administrador u operador de puerta.

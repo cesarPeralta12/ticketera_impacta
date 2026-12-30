@@ -46,9 +46,9 @@ export async function sellAtBoxOffice(
     throw new DomainError("INVALID_ITEMS", `"${dynamicType.name}" es de QR dinámico: solo se vende online (no en boletería).`);
   }
   // Lo que la cuenta puede vender (cajero con funciones asignadas) y con qué medios cobra.
-  const session = await prisma.eventSession.findUnique({ where: { id: input.sessionId }, select: { id: true, eventId: true, event: { select: { organizationId: true } } } });
+  const session = await prisma.eventSession.findUnique({ where: { id: input.sessionId }, select: { id: true, eventId: true } });
   if (!session) throw new DomainError("NOT_FOUND", "Función no encontrada.");
-  const access = await assertCanSell(prisma, { userId: options.staffId, organizationId: session.event.organizationId, session, now: options.now });
+  const access = await assertCanSell(prisma, { userId: options.staffId, session, now: options.now });
   if (!methodAllowed(access, options.method)) {
     throw new DomainError("NOT_ALLOWED", `Tu cuenta no cobra con ${POS_METHOD_LABEL[options.method]}: usa otro medio de cobro.`);
   }

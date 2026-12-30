@@ -16,6 +16,7 @@ import { externalCodeRules } from "./access";
 import { verifyStaffCredentials } from "./accounts";
 import { expireTimedTickets } from "./nightlife";
 import { requireEnv } from "./shared";
+import { workEventWhere } from "./team";
 import { zoneChecksExit } from "./wristband-reading";
 
 /** Roles que pueden entrar a la app: puerta (portero) y barra. */
@@ -253,7 +254,7 @@ export async function getDoorAssignments(staff: DoorStaff) {
   const where = {
     cancelledAt: null,
     startsAt: { gte: new Date(Date.now() - 24 * 60 * 60_000) },
-    event: { organizationId: staff.organizationId, status: { not: "CANCELLED" as const } },
+    event: { ...workEventWhere(staff), status: { not: "CANCELLED" as const } },
     NOT: { event: INACTIVE_CONTROL },
   };
   const supervised = { ...where, OR: [{ event: { mode: { not: "CONTROL" as const } } }, { doorAssignments: { some: { userId: staff.id } } }] };
@@ -313,7 +314,7 @@ export async function getDoorAssignments(staff: DoorStaff) {
 export async function canControlSession(staff: DoorStaff, sessionId: string) {
   if (staff.role === "BAR") return null;
   const found = await prisma.eventSession.findFirst({
-    where: { id: sessionId, cancelledAt: null, event: { organizationId: staff.organizationId, status: { not: "CANCELLED" } }, NOT: { event: INACTIVE_CONTROL } },
+    where: { id: sessionId, cancelledAt: null, event: { ...workEventWhere(staff), status: { not: "CANCELLED" } }, NOT: { event: INACTIVE_CONTROL } },
     select: { id: true, venueId: true, event: { select: { mode: true } } },
   });
   if (!found) return null;

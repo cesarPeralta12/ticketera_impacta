@@ -4,12 +4,13 @@ import { connection } from "next/server";
 import { MAX_ACCESS_LIST, MIN_PASSWORD_LENGTH, OPERATION_STAFF_ROLES, StaffRole, pendingAccessWhere, prisma } from "@ticketera/db";
 import { AccessList } from "@/components/access-list";
 import { AccountFields } from "@/components/account-fields";
+import { AccountSheet } from "@/components/account-sheet";
 import { ActionForm } from "@/components/action-form";
 import { FilterForm } from "@/components/filter-form";
 import { ModalButton } from "@/components/modal";
 import { PAGE_SIZE, Pager, pageFrom } from "@/components/pager";
 import { STAFF_ROLES } from "@/lib/account-scope";
-import { accessListAction, createStaffAction, toggleStaffActiveAction } from "@/lib/actions/users";
+import { accessListAction, accountSheetAction, createStaffAction, toggleStaffActiveAction } from "@/lib/actions/users";
 import { ROLE_LABEL } from "@/lib/labels";
 import { isGlobalView, requireAccountAdmin } from "@/lib/session";
 
@@ -71,6 +72,9 @@ export default async function UsersPage({ searchParams }: Props) {
     prisma.membership.count({ where: { ...inScope, role: { in: OPERATION_STAFF_ROLES }, user: { active: true, mustChangePassword: false } } }),
   ]);
 
+  const pendingByOrg = new Map<string, number>();
+  for (const m of pendingAccess) pendingByOrg.set(m.organizationId, (pendingByOrg.get(m.organizationId) ?? 0) + 1);
+
   // Agrupa por organización y pagina los grupos.
   const byOrganization = new Map<string, typeof matching>();
   for (const m of matching) byOrganization.set(m.organizationId, [...(byOrganization.get(m.organizationId) ?? []), m]);
@@ -99,7 +103,7 @@ export default async function UsersPage({ searchParams }: Props) {
           <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
           <p className="mt-1 max-w-3xl text-sm text-[var(--ink-muted)]">
             {staff.platform
-              ? "Las cuentas de iPass y de todos los organizadores y boliches, agrupadas por organización: portero, cajero, barra, promotor y administrador. Cada una ve solo lo suyo."
+              ? "Las cuentas de iPass y de todos los organizadores y boliches, agrupadas por organización: portero, cajero, barra, promotor y administrador. El personal de un organizador trabaja sus eventos y los que iPass le maneja."
               : "Las cuentas de tu personal: portero (app de puerta), cajero (boletería), barra (QR de consumo) y promotor. Cada una ve solo lo suyo."}{" "}
             La contraseña es temporal: la persona la cambia al entrar por primera vez.
           </p>
@@ -240,7 +244,7 @@ export default async function UsersPage({ searchParams }: Props) {
                           {m.user.active ? "Activo" : "Desactivado"}
                         </span>
                       </td>
-                      <td className="flex items-center justify-end gap-2 px-5 py-3 text-right max-sm:w-full max-sm:justify-start max-sm:p-0">
+                      <td className="flex flex-wrap items-center justify-end gap-2 px-5 py-3 text-right max-sm:w-full max-sm:justify-start max-sm:p-0">
                         {manageable(m.role) && m.role === "OPERATOR" && (
                           <Link href={`/usuarios/${m.userId}`} className="btn text-xs">
                             Funciones y teléfonos
@@ -259,6 +263,11 @@ export default async function UsersPage({ searchParams }: Props) {
                         {manageable(m.role) && m.role === "PROMOTER" && (
                           <Link href={`/promotores/${m.userId}`} className="btn text-xs">
                             Eventos y comisión
+                          </Link>
+                        )}
+                        {org.isPlatform && m.role === "ADMIN" && staff.platform && m.userId !== staff.id && (
+                          <Link href={`/usuarios/${m.userId}`} className="btn text-xs" title="Ve y cambia todo. Si es de un organizador, pásalo al suyo">
+                            De quién es
                           </Link>
                         )}
                         {m.userId !== staff.id && manageable(m.role) && (
@@ -282,6 +291,15 @@ export default async function UsersPage({ searchParams }: Props) {
                   </Link>
                 </p>
               )}
+              <div className="flex justify-end border-t border-[var(--border)] px-5 py-3">
+                <ModalButton
+                  label="Descargar Excel"
+                  title={`Cuentas de ${org.isPlatform ? "iPass" : org.name}`}
+                  description="Nombre, correo, rol y estado de todas las cuentas de este grupo. Las contraseñas se guardan cifradas: solo pueden salir las temporales de quienes todavía no entraron, y para eso se les genera una nueva."
+                >
+                  <AccountSheet organizationId={org.id} pending={pendingByOrg.get(org.id) ?? 0} max={MAX_ACCESS_LIST} action={accountSheetAction} />
+                </ModalButton>
+              </div>
             </details>
           );
         })}

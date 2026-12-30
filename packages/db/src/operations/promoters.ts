@@ -20,6 +20,7 @@ import { createPendingOrder } from "./orders";
 import { applyPaymentUpdate, startPayment } from "./payments";
 import { setSalesAssignment } from "./sales-scope";
 import { DomainError, audit, isUniqueViolation, type Db } from "./shared";
+import { teamEventWhere } from "./team";
 
 /**
  * Cobro de prueba mientras no hay un banco conectado: el QR que se muestra no cobra nada y el pago queda pendiente
@@ -100,7 +101,7 @@ export async function assignPromoter(input: PromoterAssignmentInput, db?: Db) {
   if (problem) throw new DomainError("INVALID_ITEMS", problem);
   const run = async (tx: Db) => {
     const promoter = await findPromoter(tx, input.organizationId, input.userId);
-    const event = await tx.event.findFirst({ where: { id: input.eventId, organizationId: input.organizationId }, select: { id: true, mode: true } });
+    const event = await tx.event.findFirst({ where: { id: input.eventId, ...teamEventWhere(input.organizationId) }, select: { id: true, mode: true } });
     if (!promoter || !event) throw new DomainError("NOT_FOUND", "Promotor o evento no encontrado.");
     if (event.mode !== "TICKETING") throw new DomainError("INVALID_ITEMS", "Ese evento no tiene venta.");
     const data = { ...input.rule, quota: input.quota ?? null };
@@ -126,8 +127,8 @@ export async function assignPromoter(input: PromoterAssignmentInput, db?: Db) {
 /** Quita un evento al promotor (comisión y funciones). Lo que ya vendió sigue sumando a su comisión. */
 export async function unassignPromoter(organizationId: string, userId: string, eventId: string) {
   const [{ count }] = await prisma.$transaction([
-    prisma.promoterAssignment.deleteMany({ where: { userId, eventId, event: { organizationId } } }),
-    prisma.salesAssignment.deleteMany({ where: { userId, eventId, event: { organizationId } } }),
+    prisma.promoterAssignment.deleteMany({ where: { userId, eventId, event: teamEventWhere(organizationId) } }),
+    prisma.salesAssignment.deleteMany({ where: { userId, eventId, event: teamEventWhere(organizationId) } }),
   ]);
   return count > 0;
 }
@@ -157,7 +158,7 @@ export async function createPromoterAccount(input: {
       throw new DomainError("DUPLICATE", `El código ${code} ya existe: elige otro.`);
     }
   }
-  const event = await prisma.event.findFirst({ where: { id: input.assignment.eventId, organizationId: input.organizationId }, select: { mode: true } });
+  const event = await prisma.event.findFirst({ where: { id: input.assignment.eventId, ...teamEventWhere(input.organizationId) }, select: { mode: true } });
   if (!event) throw new DomainError("NOT_FOUND", "Evento no encontrado.");
   if (event.mode !== "TICKETING") throw new DomainError("INVALID_ITEMS", "Ese evento no tiene venta.");
 
@@ -196,7 +197,7 @@ export async function createPromoterAccount(input: {
 export async function promoterEvents(userId: string, organizationId: string, now = new Date()) {
   const [assignments, scope] = await Promise.all([
     prisma.promoterAssignment.findMany({
-      where: { userId, event: { organizationId } },
+      where: { userId, event: teamEventWhere(organizationId) },
       orderBy: { createdAt: "asc" },
       include: {
         event: {
@@ -216,7 +217,7 @@ export async function promoterEvents(userId: string, organizationId: string, now
         },
       },
     }),
-    prisma.salesAssignment.findMany({ where: { userId, event: { organizationId } } }),
+    prisma.salesAssignment.findMany({ where: { userId, event: teamEventWhere(organizationId) } }),
   ]);
   const live = (a: { active: boolean; startsAt: Date | null; endsAt: Date | null }) => a.active && (!a.startsAt || a.startsAt <= now) && (!a.endsAt || a.endsAt > now);
   return assignments.map((a) => {
@@ -240,10 +241,10 @@ export async function promoterEvents(userId: string, organizationId: string, now
 
 /**
  * Lo que lleva vendido un promotor: totales pagados (y su comisión), lo que espera pago, por evento y las últimas
- * ventas. `organizationId` limita a los eventos de esa organización (la que se está mirando).
+ * ventas. `organizationId` limita a los eventos que trabaja esa organización (la de su cuenta).
  */
 export async function promoterSales(userId: string, options: { organizationId?: string; take?: number } = {}, now = new Date()) {
-  const scope = { promoterId: userId, ...(options.organizationId ? { items: { some: { ticketType: { session: { event: { organizationId: options.organizationId } } } } } } : {}) };
+  const scope = { promoterId: userId, ...(options.organizationId ? { items: { some: { ticketType: { session: { event: teamEventWhere(options.organizationId) } } } } } : {}) };
   // "Hoy" es el día en Bolivia (la medianoche de La Paz), no el del servidor.
   const today = zonedDateTimeToUtc(`${utcToZonedInput(now, DEFAULT_TIMEZONE).slice(0, 10)}T00:00`, DEFAULT_TIMEZONE);
   const [paid, tickets, waiting, orders, day, dayTickets, unsettled, payouts] = await Promise.all([
@@ -327,13 +328,13 @@ export async function promotersReport(organizationId: string) {
       phone: true,
       active: true,
       promoterEvents: {
-        where: { event: { organizationId } },
+        where: { event: teamEventWhere(organizationId) },
         select: { eventId: true, commissionType: true, commissionValue: true, quota: true, event: { select: { title: true } } },
       },
       promoterCodes: { where: { organizationId, eventId: null, discountValue: 0 }, select: { code: true }, take: 1 },
     },
   });
-  const inOrg = { promoterId: { in: promoters.map((p) => p.id) }, status: PAID, items: { some: { ticketType: { session: { event: { organizationId } } } } } };
+  const inOrg = { promoterId: { in: promoters.map((p) => p.id) }, status: PAID, items: { some: { ticketType: { session: { event: teamEventWhere(organizationId) } } } } };
   const [sums, unsettled] = await Promise.all([
     prisma.order.groupBy({ by: ["promoterId"], where: inOrg, _sum: { totalAmount: true, commissionAmount: true }, _count: true }),
     prisma.order.groupBy({ by: ["promoterId"], where: { ...inOrg, commissionPayoutId: null }, _sum: { commissionAmount: true } }),
@@ -369,7 +370,7 @@ export async function settlePromoterCommission(input: { organizationId: string; 
         commissionPayoutId: null,
         commissionAmount: { gt: 0 },
         paidAt: { lte: now },
-        items: { some: { ticketType: { session: { event: { organizationId: input.organizationId } } } } },
+        items: { some: { ticketType: { session: { event: teamEventWhere(input.organizationId) } } } },
       },
       select: { id: true, commissionAmount: true, currency: true },
     });

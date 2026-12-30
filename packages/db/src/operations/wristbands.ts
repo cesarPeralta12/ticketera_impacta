@@ -14,6 +14,7 @@ import { Prisma, type PrintMode } from "../generated/prisma/client";
 import { canRedeemSession, type RedeemStaff } from "./nfc-redeem";
 import { createPrintBatchTx } from "./printed";
 import { DomainError, audit, loadInventory, type Db, type Tx } from "./shared";
+import { workEventWhere } from "./team";
 
 export const canManageWristbands = (staff: Pick<RedeemStaff, "role">) => staff.role === "OWNER" || staff.role === "ADMIN";
 
@@ -30,7 +31,7 @@ async function assertCanManage(staff: RedeemStaff, sessionId: string) {
 
 /** El lote, solo si es de la organización de la cuenta (el de otra no existe). */
 async function ownBatch(db: Db, staff: RedeemStaff, batchId: string) {
-  const batch = await db.wristbandBatch.findFirst({ where: { id: batchId, session: { event: { organizationId: staff.organizationId } } } });
+  const batch = await db.wristbandBatch.findFirst({ where: { id: batchId, session: { event: workEventWhere(staff) } } });
   if (!batch) throw new DomainError("NOT_FOUND", "Lote no encontrado.");
   return batch;
 }

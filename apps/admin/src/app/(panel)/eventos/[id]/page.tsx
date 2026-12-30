@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { connection } from "next/server";
 import {
   CATEGORY_LABEL,
@@ -15,7 +15,7 @@ import {
   suggestedTimes,
   utcToZonedInput,
 } from "@ticketera/core";
-import { clientAccessOpen, defaultClientAccessUntil, eventFootprint, getEventReport, hasHistory, listPromoAssets, onlineOnSaleWhere, prisma } from "@ticketera/db";
+import { clientAccessOpen, defaultClientAccessUntil, eventFootprint, getEventReport, hasHistory, listPromoAssets, onlineOnSaleWhere, prisma, teamManagers } from "@ticketera/db";
 import { ActionForm } from "@/components/action-form";
 import { EventChecklist } from "@/components/event-checklist";
 import { EventReport } from "@/components/event-report";
@@ -34,7 +34,8 @@ import { SessionTimesFields } from "@/components/session-times-fields";
 import { eventChecks } from "@/lib/event-checklist";
 import { CONTROL_BADGE, EVENT_STATUS, MODE_LABEL, OFF_WEB_BADGE, offWebLabel } from "@/lib/labels";
 import { buyerPreviewUrl } from "@/lib/preview";
-import { ROLES, allowedCategories, requireStaff } from "@/lib/session";
+import { ROLES, allowedCategories, requireStaff, watchedEvent } from "@/lib/session";
+import { clientChoices } from "@/lib/client-choices";
 import { venueChoices } from "@/lib/venue-choices";
 import { EventFields } from "../event-fields";
 import { WristbandSetupCard } from "./wristband-setup";
@@ -52,14 +53,20 @@ const TABS = [
 type Tab = (typeof TABS)[number]["key"];
 
 /** Un cliente sin cuentas no tiene con qué entrar, aunque su espacio esté abierto. */
-function NoClientAccounts() {
+function NoClientAccounts({ team }: { team: { id: string; name: string } | null }) {
   return (
     <p>
-      No tiene ninguna cuenta activa para entrar: créala en{" "}
-      <Link href="/usuarios" className="underline">
+      {team ? "No tiene ningún administrador activo" : "No tiene ninguna cuenta activa para entrar"}: créalo en{" "}
+      <Link href={team ? `/usuarios?org=${team.id}` : "/usuarios"} className="underline">
         Usuarios
-      </Link>{" "}
-      con el rol &ldquo;Cliente (solo lectura)&rdquo;.
+      </Link>
+      {team ? (
+        <>
+          , para <strong>{team.name}</strong>, con el rol &ldquo;Administrador del organizador&rdquo;. Solo mira sus eventos.
+        </>
+      ) : (
+        <> con el rol &ldquo;Cliente (solo lectura)&rdquo;.</>
+      )}
     </p>
   );
 }
@@ -72,7 +79,7 @@ export default async function EventDetailPage({ params, searchParams }: Props) {
   const event = await prisma.event.findFirst({
     where: { id: (await params).id, organizationId: staff.organization.id },
     include: {
-      client: { include: { _count: { select: { memberships: { where: { user: { active: true } } } } } } },
+      client: { include: { teamOrganization: { select: { id: true, name: true } }, _count: { select: { memberships: { where: { user: { active: true } } } } } } },
       sessions: {
         where: { cancelledAt: null },
         orderBy: { startsAt: "asc" },
@@ -86,21 +93,23 @@ export default async function EventDetailPage({ params, searchParams }: Props) {
       _count: { select: { sessions: { where: { cancelledAt: null, ...onlineOnSaleWhere(now) } } } },
     },
   });
+  // Un evento que iPass le opera a este organizador: lo mira, sin las pantallas de edición.
+  if (!event && (await watchedEvent(staff, (await params).id))) redirect(`/cliente/${(await params).id}`);
   if (!event) notFound();
   // Evento de control (privado, solo iPass): sin venta, así que sin la pestaña Ventas.
   const control = event.mode === "CONTROL";
   const tabs = TABS.filter((t) => !(control && t.key === "ventas"));
   const tab: Tab = tabs.some((t) => t.key === requested) ? (requested as Tab) : "resumen";
 
-  const [venues, clients, suggestedUntil] = await Promise.all([
+  const team = event.client?.teamOrganization ?? null;
+  const [venues, clients, suggestedUntil, managers] = await Promise.all([
     venueChoices(staff.organization.id),
-    prisma.client.findMany({
-      where: { organizationId: staff.organization.id },
-      orderBy: { name: "asc" },
-      select: { id: true, name: true },
-    }),
+    staff.organization.isPlatform ? clientChoices(staff.organization.id) : [],
     defaultClientAccessUntil(event.id),
+    team ? teamManagers(team.id) : 0,
   ]);
+  // El cliente es un organizador con administradores: lo ven con sus propias cuentas desde que se publica.
+  const teamWatches = managers > 0;
   // Solo en Configuración (y para quien edita): lo que se pierde si se borra.
   const footprint = tab === "configuracion" && !staff.readOnly ? await eventFootprint(event.id) : null;
   const lost = footprint
@@ -138,7 +147,7 @@ export default async function EventDetailPage({ params, searchParams }: Props) {
     : undefined;
 
   // Lo que falta para publicar: lo obligatorio frena el botón; lo recomendado solo avisa.
-  const checks = eventChecks(event, venues.length);
+  const checks = eventChecks({ ...event, clientTeam: teamWatches }, venues.length);
   const sessionHref = (id: string) => `/eventos/${event.id}/funciones/${id}`;
   const tabHref = (key: Tab) => `/eventos/${event.id}${key === "resumen" ? "" : `?tab=${key}`}`;
   // Siguiente paso del asistente para un borrador: lugar y fecha, entradas o revisar.
@@ -226,11 +235,11 @@ export default async function EventDetailPage({ params, searchParams }: Props) {
         </div>
       )}
 
-      {clientMode && !staff.readOnly && event.client && tab !== "configuracion" && (clientBlind || (accessOpen && clientWithoutAccounts)) && (
+      {clientMode && !staff.readOnly && event.client && !teamWatches && tab !== "configuracion" && (clientBlind || (accessOpen && clientWithoutAccounts)) && (
         <div role="status" className="space-y-2 rounded-lg border border-[var(--warn)]/40 bg-[var(--warn-soft)] px-5 py-4 text-sm">
           <p className="font-semibold text-[var(--warn)]">{event.client.name} todavía no ve este evento</p>
-          {clientWithoutAccounts && <NoClientAccounts />}
-          {clientBlind && (
+          {clientWithoutAccounts && <NoClientAccounts team={team} />}
+          {clientBlind && !(team && clientWithoutAccounts) && (
             <>
               <p>Ya es el cliente del evento, pero su acceso está cerrado. Ábrelo cuando quieras que lo siga en vivo; solo mira, no cambia nada.</p>
               <ActionForm action={updateClientAccessAction}>
@@ -507,7 +516,13 @@ export default async function EventDetailPage({ params, searchParams }: Props) {
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <h2 className="eyebrow">Espacio del cliente</h2>
                 {event.client &&
-                  (accessOpen ? (
+                  (teamWatches ? (
+                    event.status === "DRAFT" ? (
+                      <span className="badge bg-[var(--surface-2)] text-[var(--ink-muted)]">{team!.name} lo verá al {control ? "activarlo" : "publicarlo"}</span>
+                    ) : (
+                      <span className="badge bg-[var(--success-soft)] text-[var(--success)]">{team!.name} lo ve</span>
+                    )
+                  ) : accessOpen ? (
                     <span className="badge bg-[var(--success-soft)] text-[var(--success)]">
                       Abierto hasta {formatDateTime(event.clientAccessUntil!, tz)}
                     </span>
@@ -521,11 +536,26 @@ export default async function EventDetailPage({ params, searchParams }: Props) {
                   evento&rdquo;, y después ábrele el acceso aquí.
                 </p>
               ) : (
+                <div className="space-y-4">
+                {team && (
+                  <p className="text-sm text-[var(--ink-muted)]">
+                    <strong className="text-[var(--ink)]">{team.name}</strong> entra con sus propias cuentas: sus administradores ven ventas, ingresos y
+                    reportes sin poder cambiar nada, y a sus porteros, cajeros, barra y promotores les asignas este evento en{" "}
+                    <Link href={`/usuarios?org=${team.id}`} className="underline">
+                      Usuarios
+                    </Link>
+                    .
+                  </p>
+                )}
+                {team && !teamWatches && <NoClientAccounts team={team} />}
+                {(!team || !clientWithoutAccounts || accessOpen) && (
                 <ActionForm action={updateClientAccessAction} successMessage="Guardado." className="flex flex-wrap items-end gap-4">
                   <input type="hidden" name="eventId" value={event.id} />
                   <label className="flex items-center gap-2 text-sm">
                     <input type="checkbox" name="enabled" defaultChecked={accessOpen} className="h-4 w-4" />
-                    {control
+                    {team
+                      ? "Las cuentas «Cliente (solo lectura)» también pueden ver este evento"
+                      : control
                       ? `${event.client.name} puede ver este evento en vivo: ingresos, rechazos, porteros y reporte de accesos`
                       : `${event.client.name} puede ver ventas, ingresos y reportes de este evento`}
                   </label>
@@ -546,12 +576,14 @@ export default async function EventDetailPage({ params, searchParams }: Props) {
                     Es temporal: se cierra sola en esa fecha (por defecto, 24 h después de la última función). Las cuentas del
                     cliente se crean en Usuarios con el rol &ldquo;Cliente (solo lectura)&rdquo;.
                   </p>
-                  {clientWithoutAccounts && (
+                  {clientWithoutAccounts && !team && (
                     <div className="basis-full text-sm text-[var(--warn)]">
-                      <NoClientAccounts />
+                      <NoClientAccounts team={null} />
                     </div>
                   )}
                 </ActionForm>
+                )}
+                </div>
               )}
             </section>
           )}

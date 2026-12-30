@@ -2,6 +2,7 @@ import Link from "next/link";
 import { TICKET_ART_MAX_SIDE, UPLOAD_MAX_BYTES, fileSizeLabel, formatMoney, formatSerial, nextPrefix } from "@ticketera/core";
 import { listPrintBatches, prisma } from "@ticketera/db";
 import { ActionForm } from "@/components/action-form";
+import { ArtSelect } from "@/components/art-select";
 import { FileInput } from "@/components/file-input";
 import { createPrintBatchAction, uploadTicketArtAction } from "@/lib/actions/printed";
 import { PAPER_FORMATS, PAPER_LABEL } from "@/lib/print/tickets-pdf";
@@ -29,6 +30,7 @@ export async function PrintedCard({
   // Se imprimen entradas generales de QR fijo (no butacas, mesas ni QR dinámico).
   const printable = session.ticketTypes.filter((t) => t.kind === "ENTRY" && t.qrMode === "STATIC" && t.section?.seatingMode !== "RESERVED");
   const staticTypes = session.ticketTypes.filter((t) => t.qrMode === "STATIC");
+  const blankBatches = batches.filter((b) => !b.artName);
   const base = `/eventos/${session.eventId}/funciones/${session.id}/impresas`;
 
   return (
@@ -51,6 +53,7 @@ export async function PrintedCard({
               <Link href={`${base}/${b.id}`} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 hover:bg-[var(--surface-2)]">
                 <span>
                   <strong>Lote {b.prefix}</strong> · {formatSerial(b.prefix, b.firstNumber)} a {formatSerial(b.prefix, b.firstNumber + b.quantity - 1)} · {b.typeName}
+                  <span className="text-[var(--ink-dim)]"> · {b.artName ? `diseño "${b.artName}"` : "sin diseño"}</span>
                   {b.mode === "VALID_ON_PRINT" && <span className="badge ml-2 bg-[var(--warn-soft)] text-[var(--warn)]">válidas al imprimir</span>}
                 </span>
                 <span className="font-mono text-xs text-[var(--ink-muted)]">
@@ -102,14 +105,7 @@ export async function PrintedCard({
             </label>
             <label className="label">
               Diseño de fondo
-              <select name="artId" defaultValue={arts[0]?.id ?? ""} className="field">
-                <option value="">Sin diseño (blanco)</option>
-                {arts.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
-                  </option>
-                ))}
-              </select>
+              <ArtSelect name="artId" arts={arts} />
             </label>
             <label className="label min-w-[12rem] flex-1">
               Nota (opcional)
@@ -144,9 +140,16 @@ export async function PrintedCard({
               shrink={{ maxSide: TICKET_ART_MAX_SIDE, types: ["image/png", "image/jpeg"] }}
             />
           </label>
+          <input type="hidden" name="sessionId" value={session.id} />
           <button type="submit" className="btn">
             Subir diseño
           </button>
+          {blankBatches.length > 0 && (
+            <label className="flex basis-full items-center gap-2 text-sm">
+              <input type="checkbox" name="applyToBatches" defaultChecked className="accent-[var(--accent)]" /> Ponerlo también en{" "}
+              {blankBatches.length === 1 ? `el lote ${blankBatches[0]!.prefix}, que no tiene diseño` : `los lotes que no tienen diseño (${blankBatches.map((b) => b.prefix).join(", ")})`}
+            </label>
+          )}
           <p className="basis-full text-xs text-[var(--ink-dim)]">
             Se dibuja de fondo en la entrada y encima van el QR, la serie y los datos (sobre un recuadro blanco para que se lean).
             Para la imprenta, prepara el arte a 200 × 80 mm más 2 mm de sangrado. Si pesa más de {fileSizeLabel(UPLOAD_MAX_BYTES.ticketArt)}, se achica sola.
@@ -196,10 +199,17 @@ export async function PrintedCard({
             ))}
           </select>
         </label>
+        <label className="label">
+          Diseño de fondo
+          <ArtSelect name="diseno" arts={arts} />
+        </label>
         <button type="submit" className="btn">
           Abrir PDF
         </button>
-        <p className="basis-full text-xs text-[var(--ink-dim)]">Las de QR dinámico no se imprimen (el QR cambia cada 30 segundos).</p>
+        <p className="basis-full text-xs text-[var(--ink-dim)]">
+          Las de un lote con diseño propio salen con el suyo; en térmica no se imprime el fondo. Las de QR dinámico no se imprimen (el QR cambia cada
+          30 segundos).
+        </p>
       </form>
     </section>
   );

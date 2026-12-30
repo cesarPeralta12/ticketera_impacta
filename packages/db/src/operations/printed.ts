@@ -391,7 +391,7 @@ export async function listPrintBatches(sessionId: string) {
   const batches = await prisma.printBatch.findMany({
     where: { sessionId },
     orderBy: { createdAt: "asc" },
-    include: { ticketType: { select: { name: true } }, tickets: { select: { printState: true, status: true } } },
+    include: { ticketType: { select: { name: true } }, art: { select: { name: true } }, tickets: { select: { printState: true, status: true } } },
   });
   return batches.map((b) => ({
     id: b.id,
@@ -400,6 +400,8 @@ export async function listPrintBatches(sessionId: string) {
     quantity: b.quantity,
     mode: b.mode,
     typeName: b.ticketType.name,
+    /** Nombre del diseño de fondo, o null si se imprime en blanco. */
+    artName: b.art?.name ?? null,
     unitAmount: b.unitAmount,
     currency: b.currency,
     createdAt: b.createdAt,

@@ -5,7 +5,7 @@ import { formatDateTime, formatMoney } from "@ticketera/core";
 import { type Prisma, prisma, salesAccess, sellableSessionsWhere } from "@ticketera/db";
 import { FilterForm } from "@/components/filter-form";
 import { PAGE_SIZE, Pager, pageFrom } from "@/components/pager";
-import { ROLES, requireStaff } from "@/lib/session";
+import { ROLES, requireStaff, workEvents } from "@/lib/session";
 
 export const metadata: Metadata = { title: "Barra" };
 
@@ -29,7 +29,7 @@ export default async function BarPage({ searchParams }: { searchParams: Promise<
     ...sellableSessionsWhere(access),
     cancelledAt: null,
     startsAt: { gt: fromDay && fromDay > windowStart ? fromDay : windowStart, lt: toDay && toDay < windowEnd ? toDay : windowEnd },
-    event: { organizationId: staff.organization.id, status: "PUBLISHED" },
+    event: { ...workEvents(staff), status: "PUBLISHED" },
     // Solo noches con mesas o entradas con consumo incluido.
     ticketTypes: { some: { OR: [{ kind: "TABLE" }, { consumptionAmount: { gt: 0 } }] } },
     ...(q ? { OR: [{ event: { title: { contains: q, mode: "insensitive" } } }, { venue: { name: { contains: q, mode: "insensitive" } } }] } : {}),

@@ -11,21 +11,21 @@ import {
   zonedDateTimeToUtc,
 } from "@ticketera/core";
 import { BOX_OFFICE_HOURS_AFTER_START, prisma, redeemSessions, salesAccess, salesCutoff, sellableSessionsWhere, type SalesAccess } from "@ticketera/db";
-import { ROLES, isNightlife, requireStaff } from "@/lib/session";
+import { ROLES, isNightlife, requireStaff, workEvents, type Staff } from "@/lib/session";
 
 export const metadata: Metadata = { title: "Boletería" };
 
 const METHOD_LABEL: Record<string, string> = { pos_efectivo: "Efectivo", pos_qr: "QR", pos_tarjeta: "Tarjeta" };
 
 /** Funciones que la boletería puede vender ahora (también durante el evento): de ellas, las que la cuenta tiene permitidas. */
-async function sessionsOnSale(organizationId: string, access: SalesAccess) {
+async function sessionsOnSale(staff: Staff, access: SalesAccess) {
   const now = new Date();
   const sessions = await prisma.eventSession.findMany({
     where: {
       ...sellableSessionsWhere(access),
       cancelledAt: null,
       startsAt: { gt: new Date(now.getTime() - 48 * 60 * 60_000) },
-      event: { organizationId, status: "PUBLISHED", mode: "TICKETING" },
+      event: { ...workEvents(staff), status: "PUBLISHED", mode: "TICKETING" },
       ticketTypes: { some: {} },
     },
     orderBy: { startsAt: "asc" },
@@ -65,7 +65,7 @@ export default async function BoxOfficePage() {
   const staff = await requireStaff(ROLES.pos);
   const access = await salesAccess(prisma, staff.id, staff.organization.id);
   const [sessions, day, redeemable] = await Promise.all([
-    sessionsOnSale(staff.organization.id, access),
+    sessionsOnSale(staff, access),
     myDay(staff.id),
     staff.readOnly ? [] : redeemSessions({ id: staff.id, role: staff.role, organizationId: staff.organization.id, panel: true }),
   ]);

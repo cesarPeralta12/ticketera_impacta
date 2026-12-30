@@ -1,12 +1,13 @@
 /**
- * Cuentas de operación: pasar una cuenta a la organización dueña del evento (el caso «Impacta Eventos»: existe como
- * organizador y como cliente de iPass) y la lista de accesos con contraseñas temporales nuevas.
+ * Cuentas de operación: pasar a otra organización una cuenta creada en el lugar equivocado y la lista de accesos con
+ * contraseñas temporales nuevas. El equipo de un cliente de iPass se prueba en equipo-del-cliente.test.ts.
  */
 import { afterAll, describe, expect, it } from "vitest";
 import { randomCode } from "@ticketera/core";
 import { prisma } from "../src/client";
 import { changeStaffPassword, createStaffUser, moveStaffAccount, renewTemporaryPasswords, verifyStaffCredentials } from "../src/operations/accounts";
 import { authenticateDevice, getDoorAssignments, startDeviceSession } from "../src/operations/mobile";
+import { SIMULATED_PROVIDER, assignPromoter, promoterEvents, sellAsPromoter } from "../src/operations/promoters";
 import { salesAccess } from "../src/operations/sales-scope";
 import { createGeneralAdmissionEvent } from "./fixtures";
 
@@ -50,8 +51,8 @@ describe("pasar una cuenta a otra organización", () => {
 
     const moved = await moveStaffAccount({ userId: user.id, fromOrganizationId: impacta.id, toOrganizationId: event.organizationId });
     expect(moved).toMatchObject({ role: "OPERATOR", organizationName: "iPass" });
-    expect(await prisma.doorAssignment.count({ where: { userId: user.id } })).toBe(0);
-    await prisma.doorAssignment.create({ data: { userId: user.id, sessionId: event.session.id, accessPointId: event.gate.id } });
+    // Conserva lo asignado que la nueva organización también trabaja.
+    expect(await prisma.doorAssignment.count({ where: { userId: user.id } })).toBe(1);
     expect((await seen()).map((s) => s.sessionId)).toEqual([event.session.id]);
   });
 
@@ -73,12 +74,55 @@ describe("pasar una cuenta a otra organización", () => {
     expect((await salesAccess(prisma, user.id, from.id)).all).toBe(false);
   });
 
-  it("no pasa administradores ni promotores, ni a un organizador suspendido", async () => {
-    const [from, to] = [await organization(), await organization()];
-    for (const role of ["ADMIN", "PROMOTER"] as const) {
-      const user = await account(from.id, role);
-      await expect(moveStaffAccount({ userId: user.id, fromOrganizationId: from.id, toOrganizationId: to.id })).rejects.toMatchObject({ code: "NOT_ALLOWED" });
+  it("un promotor sin ventas pasa sin lo del organizador y vende el evento de iPass con un código nuevo", async () => {
+    const [event, own] = [await platformEvent(), await platformEvent()];
+    const user = await account(own.organizationId, "PROMOTER");
+    const rule = { commissionType: "PERCENT", commissionValue: 10 } as const;
+    const before = await assignPromoter({ organizationId: own.organizationId, userId: user.id, eventId: own.session.eventId, rule });
+    const discount = await prisma.promoCode.create({
+      data: { organizationId: own.organizationId, code: `DESC-${unique()}`.toUpperCase(), discountType: "PERCENT", discountValue: 20, promoterId: user.id },
+    });
+    // Antes de pasarlo, iPass no le puede asignar su evento.
+    await expect(assignPromoter({ organizationId: event.organizationId, userId: user.id, eventId: event.session.eventId, rule })).rejects.toMatchObject({ code: "NOT_FOUND" });
+
+    expect(await moveStaffAccount({ userId: user.id, fromOrganizationId: own.organizationId, toOrganizationId: event.organizationId })).toMatchObject({ role: "PROMOTER" });
+    expect(await prisma.promoterAssignment.count({ where: { userId: user.id } })).toBe(0);
+    expect(await prisma.salesAssignment.count({ where: { userId: user.id } })).toBe(0);
+    expect(await prisma.promoCode.findUnique({ where: { id: before.code.id } })).toBeNull();
+    // El descuento es del organizador: sigue, pero ya no le suma comisión a quien se fue.
+    expect(await prisma.promoCode.findUniqueOrThrow({ where: { id: discount.id } })).toMatchObject({ promoterId: null, active: true });
+
+    const after = await assignPromoter({ organizationId: event.organizationId, userId: user.id, eventId: event.session.eventId, rule });
+    expect(after.code).toMatchObject({ organizationId: event.organizationId, promoterId: user.id });
+    expect((await promoterEvents(user.id, event.organizationId)).map((e) => e.eventId)).toEqual([event.session.eventId]);
+  });
+
+  it("un promotor que ya vendió no se pasa: su comisión es de la organización anterior", async () => {
+    const event = await platformEvent();
+    const to = await organization();
+    const user = await account(event.organizationId, "PROMOTER");
+    await assignPromoter({ organizationId: event.organizationId, userId: user.id, eventId: event.session.eventId, rule: { commissionType: "PERCENT", commissionValue: 10 } });
+    const type = await prisma.ticketType.findFirstOrThrow({ where: { sessionId: event.session.id } });
+    await sellAsPromoter(
+      { sessionId: event.session.id, items: [{ ticketTypeId: type.id, quantity: 1 }], buyer: { name: "Ana Prueba", email: `ana-${unique()}@prueba.test`, document: "7654321" } },
+      { promoterId: user.id, provider: SIMULATED_PROVIDER },
+    );
+    await expect(moveStaffAccount({ userId: user.id, fromOrganizationId: event.organizationId, toOrganizationId: to.id })).rejects.toMatchObject({ code: "INVALID_STATE" });
+    expect(await prisma.promoterAssignment.count({ where: { userId: user.id } })).toBe(1);
+  });
+
+  it("un administrador solo pasa de iPass a un organizador; tampoco se pasa nada a uno suspendido", async () => {
+    const [platform, from, to] = [await organization(true), await organization(), await organization()];
+    const admin = await account(from.id, "ADMIN");
+    for (const target of [to, platform]) {
+      await expect(moveStaffAccount({ userId: admin.id, fromOrganizationId: from.id, toOrganizationId: target.id })).rejects.toMatchObject({ code: "NOT_ALLOWED" });
     }
+    // Un administrador creado en iPass por error ve todo. En su organizador deja de ser administrador de iPass.
+    const wrong = await account(platform.id, "ADMIN");
+    expect((await salesAccess(prisma, wrong.id, to.id)).all).toBe(true);
+    await moveStaffAccount({ userId: wrong.id, fromOrganizationId: platform.id, toOrganizationId: from.id });
+    expect((await salesAccess(prisma, wrong.id, to.id)).all).toBe(false);
+    expect(await prisma.membership.findMany({ where: { userId: wrong.id }, select: { organizationId: true, role: true } })).toEqual([{ organizationId: from.id, role: "ADMIN" }]);
     await prisma.organization.update({ where: { id: to.id }, data: { status: "SUSPENDED" } });
     const operator = await account(from.id, "OPERATOR");
     await expect(moveStaffAccount({ userId: operator.id, fromOrganizationId: from.id, toOrganizationId: to.id })).rejects.toMatchObject({ code: "NOT_FOUND" });

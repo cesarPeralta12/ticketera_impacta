@@ -6,7 +6,7 @@ import { clientAccessOpen, prisma, type Prisma } from "@ticketera/db";
 import { ActionForm } from "@/components/action-form";
 import { FilterForm } from "@/components/filter-form";
 import { PAGE_SIZE, Pager, pageFrom } from "@/components/pager";
-import { createClientAction } from "@/lib/actions/clients";
+import { createClientAction, setClientTeamAction } from "@/lib/actions/clients";
 import { redirect } from "next/navigation";
 import { requirePlatform } from "@/lib/session";
 
@@ -40,10 +40,14 @@ export default async function ClientsPage({ searchParams }: { searchParams: Prom
     take: PAGE_SIZE,
     skip: (page - 1) * PAGE_SIZE,
     include: {
-      events: { orderBy: { createdAt: "desc" }, select: { id: true, title: true, clientAccessEnabled: true, clientAccessUntil: true } },
+      teamOrganization: {
+        select: { id: true, name: true, members: { where: { user: { active: true } }, select: { role: true } } },
+      },
+      events: { orderBy: { createdAt: "desc" }, select: { id: true, title: true, status: true, clientAccessEnabled: true, clientAccessUntil: true } },
       memberships: { include: { user: { select: { name: true, email: true, active: true } } } },
     },
   });
+  const organizers = await prisma.organization.findMany({ where: { isPlatform: false }, orderBy: { name: "asc" }, select: { id: true, name: true } });
   const now = new Date();
 
   return (
@@ -52,9 +56,9 @@ export default async function ClientsPage({ searchParams }: { searchParams: Prom
         <p className="eyebrow">{total} cliente(s)</p>
         <h1 className="text-2xl font-semibold tracking-tight">Clientes</h1>
         <p className="text-sm text-[var(--ink-muted)]">
-          Productoras u organizadores para los que iPass gestiona eventos. Cada evento se asigna a un cliente; sus
-          cuentas (rol cliente, en Usuarios) solo ven esos eventos y solo mientras su espacio esté abierto: ábrelo en el
-          evento, en Configuración.
+          Productoras u organizadores para los que iPass gestiona eventos. Si el cliente es un organizador, su equipo trabaja
+          esos eventos con sus propias cuentas y su administrador los ve sin cambiar nada. Si no, crea una cuenta con el rol
+          cliente (en Usuarios): ve solo sus eventos, mientras su espacio esté abierto en Configuración del evento.
         </p>
       </div>
 
@@ -68,7 +72,11 @@ export default async function ClientsPage({ searchParams }: { searchParams: Prom
       {clients.length === 0 && q && <p className="card p-6 text-center text-[var(--ink-muted)]">Ningún cliente coincide con la búsqueda.</p>}
 
       <ul className="grid gap-3 md:grid-cols-2">
-        {clients.map((c) => (
+        {clients.map((c) => {
+          const team = c.teamOrganization;
+          // Con un administrador activo, el organizador ve sus eventos con sus propias cuentas.
+          const teamWatches = Boolean(team?.members.some((m) => m.role === "ADMIN" || m.role === "OWNER"));
+          return (
           <li key={c.id} className="card p-5">
             <p className="font-medium">{c.name}</p>
             <p className="text-sm text-[var(--ink-muted)]">
@@ -84,7 +92,11 @@ export default async function ClientsPage({ searchParams }: { searchParams: Prom
                     <Link href={`/eventos/${e.id}`} className="hover:text-[var(--accent)]">
                       {e.title}
                     </Link>
-                    {clientAccessOpen(e, now) ? (
+                    {teamWatches ? (
+                      <span className={`badge ${e.status === "DRAFT" ? "bg-[var(--surface-2)] text-[var(--ink-muted)]" : "bg-[var(--success-soft)] text-[var(--success)]"}`}>
+                        {e.status === "DRAFT" ? "Borrador: lo verá al publicarlo" : "Lo ve"}
+                      </span>
+                    ) : clientAccessOpen(e, now) ? (
                       <span className="badge bg-[var(--success-soft)] text-[var(--success)]">
                         Espacio abierto hasta {formatDateTime(e.clientAccessUntil!, DEFAULT_TIMEZONE)}
                       </span>
@@ -101,8 +113,36 @@ export default async function ClientsPage({ searchParams }: { searchParams: Prom
                 ))}
               </ul>
             )}
-            <p className="eyebrow mt-3">Cuentas</p>
-            {c.memberships.length === 0 ? (
+            <p className="eyebrow mt-3">Su equipo</p>
+            <ActionForm key={c.teamOrganizationId ?? "-"} action={setClientTeamAction} className="mt-1 flex flex-wrap items-end gap-2">
+              <input type="hidden" name="clientId" value={c.id} />
+              <label className="label grow">
+                Organizador que es esta misma empresa
+                <select name="teamOrganizationId" defaultValue={c.teamOrganizationId ?? ""} className="field">
+                  <option value="">Ninguno</option>
+                  {organizers.map((o) => (
+                    <option key={o.id} value={o.id}>
+                      {o.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button type="submit" className="btn text-xs">
+                Guardar
+              </button>
+            </ActionForm>
+            {team && (
+              <p className="mt-1 text-sm text-[var(--ink-muted)]">
+                <Link href={`/usuarios?org=${team.id}`} className="underline">
+                  {team.members.length} cuenta(s) activa(s)
+                </Link>
+                {!teamWatches && " · sin administrador: nadie suyo ve los eventos todavía"}
+              </p>
+            )}
+            <p className="eyebrow mt-3">Cuentas «Cliente (solo lectura)»</p>
+            {c.memberships.length === 0 && team ? (
+              <p className="text-sm text-[var(--ink-dim)]">No hacen falta: entra con las cuentas de su equipo.</p>
+            ) : c.memberships.length === 0 ? (
               <p className="text-sm text-[var(--ink-dim)]">
                 Sin cuentas. Créalas en <Link href="/usuarios" className="underline">Usuarios</Link> con el rol cliente.
               </p>
@@ -116,14 +156,15 @@ export default async function ClientsPage({ searchParams }: { searchParams: Prom
               </ul>
             )}
           </li>
-        ))}
+          );
+        })}
       </ul>
 
       <Pager path="/clientes" params={{ q }} page={page} total={total} />
 
       <section data-tour="nuevo-cliente" className="card p-6">
         <h2 className="eyebrow mb-4">Nuevo cliente</h2>
-        <ActionForm action={createClientAction} resetOnSuccess successMessage="Cliente creado." className="flex flex-wrap items-end gap-3">
+        <ActionForm action={createClientAction} resetOnSuccess className="flex flex-wrap items-end gap-3">
           <label className="label">
             Nombre o razón social
             <input name="name" required className="field" />

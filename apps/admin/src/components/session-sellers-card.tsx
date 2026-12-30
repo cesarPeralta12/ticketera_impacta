@@ -9,14 +9,23 @@ import { addSessionSellerAction, removeSalesAssignmentAction } from "@/lib/actio
  * "Quién puede vender" esta función: los cajeros que venden todo, y los cajeros y promotores que la tienen asignada
  * (esta función o el evento completo). Desde aquí se suma un cajero a esta función.
  */
-export async function SessionSellersCard({ session, organizationId, canEdit }: { session: { id: string; eventId: string }; organizationId: string; canEdit: boolean }) {
+export async function SessionSellersCard({
+  session,
+  organizationIds,
+  canEdit,
+}: {
+  session: { id: string; eventId: string };
+  /** Quien maneja el evento y, si su cliente tiene equipo propio, ese organizador. */
+  organizationIds: string[];
+  canEdit: boolean;
+}) {
   const now = new Date();
   const [sellers, candidates] = await Promise.all([
-    sessionSellers(session, organizationId),
+    sessionSellers(session, organizationIds),
     prisma.membership.findMany({
-      where: { organizationId, role: "CASHIER", salesScope: "ASSIGNED", user: { active: true } },
+      where: { organizationId: { in: organizationIds }, role: "CASHIER", salesScope: "ASSIGNED", user: { active: true } },
       orderBy: { user: { name: "asc" } },
-      select: { user: { select: { id: true, name: true } } },
+      select: { user: { select: { id: true, name: true } }, organization: { select: { name: true, isPlatform: true } } },
     }),
   ]);
   const assignedIds = new Set(sellers.assigned.map((a) => a.userId));
@@ -92,6 +101,7 @@ export async function SessionSellersCard({ session, organizationId, canEdit }: {
               {addable.map((c) => (
                 <option key={c.user.id} value={c.user.id}>
                   {c.user.name}
+                  {organizationIds.length > 1 && ` · ${c.organization.isPlatform ? "iPass" : c.organization.name}`}
                 </option>
               ))}
             </select>

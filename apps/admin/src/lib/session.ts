@@ -1,7 +1,7 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { canAdministerOrganization, isReadOnlyAccount } from "@ticketera/core";
-import { EventCategory, clientAccessOpen, prisma, type StaffRole } from "@ticketera/db";
+import { EventCategory, clientAccessOpen, operatedEventWhere, prisma, visibleEventWhere, workEventWhere, type Prisma, type StaffRole } from "@ticketera/db";
 import { auth } from "./auth";
 
 /** Quién puede hacer qué en el panel (dentro de su organización). */
@@ -16,6 +16,8 @@ export const ROLES = {
   bar: ["OWNER", "ADMIN", "CASHIER", "BAR"],
   /** Espacio temporal del cliente (eventos que IMPACTA opera para él). */
   client: ["CLIENT"],
+  /** Mirar un evento que opera iPass: el cliente, y el dueño o administradores del organizador que es ese cliente. */
+  watch: ["CLIENT", "OWNER", "ADMIN"],
   /** Promotor: vende con cobro por QR los eventos que tiene asignados y ve su comisión. */
   promoter: ["PROMOTER"],
   /** Cualquier cuenta del panel (cambiar su contraseña). */
@@ -199,10 +201,18 @@ export const can = (staff: Staff, allowed: StaffRole[]) => allowed.includes(staf
 /** IMPACTA en su propia organización: las vistas generales muestran a todos los organizadores. */
 export const isGlobalView = (staff: Staff) => staff.platform && !staff.viewingAs;
 
-/** Filtro de eventos según quién mira: todos (vista general de IMPACTA) o los de la organización. */
-export function eventScope(staff: Staff) {
-  return isGlobalView(staff) ? {} : { organizationId: staff.organization.id };
+/**
+ * Filtro de eventos según quién mira: todos (vista general de IMPACTA), o los de la organización. El dueño y los
+ * administradores de un organizador miran también los que iPass le opera. Es para ver: cambiar algo exige que el evento
+ * sea de la organización (lo verifica cada acción).
+ */
+export function eventScope(staff: Staff): Prisma.EventWhereInput {
+  if (isGlobalView(staff)) return {};
+  return can(staff, ROLES.manage) ? visibleEventWhere(staff.organization.id) : { organizationId: staff.organization.id };
 }
+
+/** Eventos en los que la cuenta puede vender, cobrar o canjear: los de su organización y, para el personal, los que iPass le opera. */
+export const workEvents = (staff: Staff) => workEventWhere({ role: staff.role, organizationId: staff.organization.id });
 
 /** ¿Es de control un evento que este usuario puede ver? Para el título de la pestaña (accesos en vez de entradas). */
 export async function isControlEventFor(eventId: string) {
@@ -225,4 +235,13 @@ export async function visibleEvent(staff: Staff, eventId: string) {
     return event;
   }
   return null;
+}
+
+/**
+ * Evento de iPass que esta cuenta mira sin poder cambiarlo: el cliente, los suyos mientras su espacio esté abierto; el dueño y
+ * los administradores de un organizador, los que iPass le opera (no los propios: esos se abren en Eventos).
+ */
+export async function watchedEvent(staff: Staff, eventId: string) {
+  if (!can(staff, ROLES.manage)) return visibleEvent(staff, eventId);
+  return prisma.event.findFirst({ where: { id: eventId, ...operatedEventWhere(staff.organization.id) } });
 }

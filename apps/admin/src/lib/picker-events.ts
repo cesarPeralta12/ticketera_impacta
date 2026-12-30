@@ -1,11 +1,11 @@
 import { formatDateTime } from "@ticketera/core";
-import { prisma } from "@ticketera/db";
+import { prisma, teamEventWhere } from "@ticketera/db";
 import type { PickerEvent } from "@/components/event-sessions-picker";
 
-/** Eventos con venta y funciones por delante de la organización, para elegir qué vende un cajero o un promotor. */
+/** Eventos con venta y funciones por delante que trabaja la organización (los suyos y los que iPass le opera), para elegir qué vende un cajero o un promotor. */
 export async function pickerEvents(organizationId: string, now = new Date()): Promise<(PickerEvent & { status: string })[]> {
   const events = await prisma.event.findMany({
-    where: { organizationId, mode: "TICKETING", status: { not: "CANCELLED" }, sessions: { some: { cancelledAt: null, startsAt: { gt: new Date(now.getTime() - 12 * 3_600_000) } } } },
+    where: { ...teamEventWhere(organizationId), mode: "TICKETING", status: { not: "CANCELLED" }, sessions: { some: { cancelledAt: null, startsAt: { gt: new Date(now.getTime() - 12 * 3_600_000) } } } },
     orderBy: { createdAt: "desc" },
     select: {
       id: true,

@@ -7,7 +7,7 @@ import { getLiveAccess, getZoneOccupancy, prisma } from "@ticketera/db";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { LiveAccessBoard } from "@/components/live-access";
 import { ZoneOccupancy } from "@/components/zone-occupancy";
-import { ROLES, requireStaff, visibleEvent } from "@/lib/session";
+import { ROLES, requireStaff, watchedEvent } from "@/lib/session";
 
 export const metadata: Metadata = { title: "Ingreso en vivo" };
 
@@ -16,9 +16,9 @@ type Props = { params: Promise<{ eventId: string; sessionId: string }> };
 /** Vista del organizador: el mismo mapa y listas, solo de sus eventos. */
 export default async function ClientLiveAccessPage({ params }: Props) {
   await connection();
-  const staff = await requireStaff(ROLES.client);
+  const staff = await requireStaff(ROLES.watch);
   const { eventId, sessionId } = await params;
-  const event = await visibleEvent(staff, eventId);
+  const event = await watchedEvent(staff, eventId);
   if (!event) notFound();
   const owned = await prisma.eventSession.findFirst({ where: { id: sessionId, eventId: event.id }, select: { id: true } });
   if (!owned) notFound();

@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { connection } from "next/server";
 import { formatDateTime, formatMoney, sessionNoun, suggestedPresaleEnd, suggestedTimes, utcToZonedInput } from "@ticketera/core";
-import { prisma } from "@ticketera/db";
+import { prisma, teamManagers } from "@ticketera/db";
 import { ActionForm } from "@/components/action-form";
 import { BuyerPreview } from "@/components/buyer-preview";
 import { EventChecklist } from "@/components/event-checklist";
@@ -39,6 +39,7 @@ export default async function WizardPage({ params }: Props) {
   const event = await prisma.event.findFirst({
     where: { id, organizationId: staff.organization.id },
     include: {
+      client: { select: { teamOrganizationId: true } },
       sessions: {
         where: { cancelledAt: null },
         orderBy: { startsAt: "asc" },
@@ -51,13 +52,14 @@ export default async function WizardPage({ params }: Props) {
     },
   });
   if (!event) notFound();
-  const venues = await venueChoices(staff.organization.id);
+  const teamId = event.client?.teamOrganizationId;
+  const [venues, managers] = await Promise.all([venueChoices(staff.organization.id), teamId ? teamManagers(teamId) : 0]);
   const noun = sessionNoun(event.category);
   const guestList = event.mode === "GUEST_LIST";
   // Evento de control: tipos de acceso sin precio, sin vista del comprador, y se «activa» (nunca sale en la web).
   const control = event.mode === "CONTROL";
   const nightlife = event.category === "BOLICHE";
-  const checks = eventChecks(event, venues.length);
+  const checks = eventChecks({ ...event, clientTeam: managers > 0 }, venues.length);
   const ready = event.sessions.length > 0 && event.sessions.every((s) => s.ticketTypes.length > 0);
   const now = new Date();
   const next = (to: WizardStep, label: string, enabled = true) =>

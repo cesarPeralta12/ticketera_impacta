@@ -7,6 +7,7 @@ import { MIN_PASSWORD_LENGTH, isValidDocument, normalizeDocument, randomCode } f
 import type { StaffRole } from "../generated/prisma/client";
 import { prisma } from "../client";
 import { DomainError, isUniqueViolation } from "./shared";
+import { teamEventWhere } from "./team";
 
 const BCRYPT_COST = 11;
 export { MIN_PASSWORD_LENGTH };
@@ -233,13 +234,21 @@ export async function renewTemporaryPasswords(input: { userIds: string[]; organi
   return renewed;
 }
 
-/** Roles que se pueden pasar de una organización a otra. Un promotor no: su código y su comisión son de la que lo creó. */
-export const MOVABLE_ROLES: StaffRole[] = ["OPERATOR", "CASHIER", "BAR"];
+/** Roles que se pueden pasar de una organización a otra: el personal de operación. */
+export const MOVABLE_ROLES: StaffRole[] = ["OPERATOR", "CASHIER", "BAR", "PROMOTER"];
 
 /**
- * Pasa una cuenta de operación a otra organización (por ejemplo, se creó para el organizador «Impacta Eventos» y el
- * evento es de iPass). Pierde lo que tenía asignado, que es de la organización anterior, y se cierran sus sesiones. Solo
- * si todavía no trabajó: lecturas, ventas y manillas quedan en la historia de quien las hizo.
+ * ¿Se puede pasar la cuenta? El personal, de cualquiera a cualquiera. Un administrador, solo de iPass a un organizador (se
+ * creó en iPass por error y ve todo): al revés, el de un organizador pasaría a manejar la plataforma entera.
+ */
+export const canMoveAccount = (role: StaffRole, from: { isPlatform: boolean }, to?: { isPlatform: boolean }) =>
+  MOVABLE_ROLES.includes(role) || (role === "ADMIN" && from.isPlatform && !(to?.isPlatform ?? false));
+
+/**
+ * Pasa una cuenta a otra organización porque se creó en el lugar equivocado (por ejemplo, el portero de «Impacta
+ * Eventos» quedó en iPass). Conserva lo asignado que también trabaja la nueva (los eventos que iPass le opera a ese
+ * organizador), pierde lo demás y se cierran sus sesiones. Solo si todavía no trabajó: lecturas, ventas, comisiones y
+ * manillas quedan en la historia de quien las hizo.
  */
 export async function moveStaffAccount(input: { userId: string; fromOrganizationId: string; toOrganizationId: string }) {
   if (input.fromOrganizationId === input.toOrganizationId) throw new DomainError("INVALID_STATE", "La cuenta ya es de esa organización.");
@@ -252,6 +261,7 @@ export async function moveStaffAccount(input: { userId: string; fromOrganization
         select: {
           id: true,
           role: true,
+          organization: { select: { isPlatform: true } },
           user: {
             select: {
               _count: {
@@ -268,6 +278,8 @@ export async function moveStaffAccount(input: { userId: string; fromOrganization
                   importBatches: true,
                   wristbandBatches: true,
                   seatHolds: true,
+                  promoterOrders: true,
+                  commissionPayouts: true,
                 },
               },
             },
@@ -275,16 +287,37 @@ export async function moveStaffAccount(input: { userId: string; fromOrganization
         },
       });
       if (!membership) throw new DomainError("NOT_FOUND", "Cuenta no encontrada.");
-      if (!MOVABLE_ROLES.includes(membership.role)) throw new DomainError("NOT_ALLOWED", "Solo se pueden pasar cuentas de portero, cajero o barra.");
+      if (!canMoveAccount(membership.role, membership.organization, target)) {
+        throw new DomainError("NOT_ALLOWED", "Solo se pueden pasar cuentas de portero, cajero, barra o promotor, y un administrador de iPass a un organizador.");
+      }
       if (Object.values(membership.user._count).some((n) => n > 0)) {
         throw new DomainError("INVALID_STATE", "Esta cuenta ya tiene lecturas o ventas: para no mezclar su historial, crea una cuenta nueva.");
       }
-      await tx.doorAssignment.deleteMany({ where: { userId: input.userId } });
-      await tx.salesAssignment.deleteMany({ where: { userId: input.userId } });
+      // Lo asignado que la nueva organización también trabaja se queda; lo demás se quita.
+      const { userId } = input;
+      const kept = await tx.event.findMany({
+        where: {
+          AND: [
+            teamEventWhere(target.id),
+            { OR: [{ sessions: { some: { doorAssignments: { some: { userId } } } } }, { salesAssignments: { some: { userId } } }, { promoters: { some: { userId } } }] },
+          ],
+        },
+        select: { id: true },
+      });
+      const foreign = { id: { notIn: kept.map((e) => e.id) } };
+      await tx.doorAssignment.deleteMany({ where: { userId: input.userId, session: { event: foreign } } });
+      await tx.salesAssignment.deleteMany({ where: { userId: input.userId, event: foreign } });
+      if (membership.role === "PROMOTER") {
+        await tx.promoterAssignment.deleteMany({ where: { userId: input.userId, event: foreign } });
+        // Su código personal es de la organización anterior y nadie lo usó: se borra, y la nueva le crea otro al asignarle un
+        // evento. Los que tienen descuento siguen siendo del organizador, ya sin promotor que cobre comisión.
+        await tx.promoCode.deleteMany({ where: { promoterId: input.userId, eventId: null, discountValue: 0, redemptions: { none: {} } } });
+        await tx.promoCode.updateMany({ where: { promoterId: input.userId }, data: { promoterId: null } });
+      }
       await tx.membership.update({
         where: { id: membership.id },
         // Como una cuenta nueva: vende solo lo que se le asigne. Sin esto, un cajero que vendía «todo» lo haría también allá.
-        data: { organizationId: target.id, clientId: null, ...(membership.role === "OPERATOR" ? {} : { salesScope: "ASSIGNED" as const }) },
+        data: { organizationId: target.id, clientId: null, ...(membership.role === "OPERATOR" || membership.role === "ADMIN" ? {} : { salesScope: "ASSIGNED" as const }) },
       });
       await tx.staffUser.update({ where: { id: input.userId }, data: { sessionVersion: { increment: 1 } } });
       await tx.deviceToken.updateMany({ where: { userId: input.userId, revokedAt: null }, data: { revokedAt: new Date() } });

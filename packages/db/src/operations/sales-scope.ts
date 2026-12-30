@@ -7,6 +7,7 @@
 import { prisma } from "../client";
 import type { SalesScope } from "../generated/prisma/client";
 import { DomainError, type Db } from "./shared";
+import { eventTeamIds, teamEventWhere } from "./team";
 
 /** Medios de cobro de boletería (el cajero los declara; ver sellAtBoxOffice). */
 export const POS_METHODS = ["EFECTIVO", "QR", "TARJETA"] as const;
@@ -39,7 +40,7 @@ export async function salesAccess(db: Db, userId: string, organizationId: string
   const restricted = membership.role === "PROMOTER" || membership.role === "BAR" || (membership.role === "CASHIER" && membership.salesScope === "ASSIGNED");
   if (!restricted) return { all: true, posMethods: membership.posMethods };
   const assignments = await db.salesAssignment.findMany({
-    where: { userId, event: { organizationId }, ...assignmentLive(now) },
+    where: { userId, event: teamEventWhere(organizationId), ...assignmentLive(now) },
     select: { eventId: true, sessionId: true },
   });
   return {
@@ -59,13 +60,23 @@ export function sellableSessionsWhere(access: SalesAccess) {
   return { OR: [{ eventId: { in: [...access.eventIds] } }, { id: { in: [...access.sessionIds] } }] };
 }
 
-/** La venta (o el cobro en barra) se rechaza si la función no está asignada a la cuenta. */
-export async function assertCanSell(db: Db, input: { userId: string; organizationId: string; session: { id: string; eventId: string }; now?: Date }) {
-  const access = await salesAccess(db, input.userId, input.organizationId, input.now);
-  if (!canSellSession(access, input.session)) {
-    throw new DomainError("NOT_ALLOWED", "No tienes asignada esta función: pídele a iPass que te la asigne.");
+/**
+ * La venta (o el cobro en barra) se rechaza si la función no está asignada a la cuenta. Vale la cuenta de la organización
+ * que maneja el evento y, si iPass se lo opera a un cliente con equipo propio, la del personal de ese equipo (no la de
+ * sus administradores: ese evento solo lo miran).
+ */
+export async function assertCanSell(db: Db, input: { userId: string; session: { id: string; eventId: string }; now?: Date }) {
+  const event = await db.event.findUnique({ where: { id: input.session.eventId }, select: { organizationId: true, client: { select: { teamOrganizationId: true } } } });
+  const [owner, team] = event ? eventTeamIds(event) : [];
+  if (owner) {
+    const access = await salesAccess(db, input.userId, owner, input.now);
+    if (canSellSession(access, input.session)) return access;
   }
-  return access;
+  if (team && (await db.membership.count({ where: { userId: input.userId, organizationId: team, role: { notIn: ["OWNER", "ADMIN"] } } })) > 0) {
+    const access = await salesAccess(db, input.userId, team, input.now);
+    if (canSellSession(access, input.session)) return access;
+  }
+  throw new DomainError("NOT_ALLOWED", "No tienes asignada esta función: pídele a iPass que te la asigne.");
 }
 
 /** ¿La cuenta puede cobrar con este método en boletería? (lista vacía = todos). */
@@ -78,7 +89,7 @@ export function methodAllowed(access: SalesAccess, method: string) {
 /** Las asignaciones de una cuenta en la organización, con su evento y su función. */
 export async function listSalesAssignments(userId: string, organizationId: string) {
   return prisma.salesAssignment.findMany({
-    where: { userId, event: { organizationId } },
+    where: { userId, event: teamEventWhere(organizationId) },
     orderBy: [{ event: { title: "asc" } }, { session: { startsAt: "asc" } }],
     include: {
       event: { select: { id: true, title: true } },
@@ -96,7 +107,7 @@ export async function setSalesAssignment(
   input: { organizationId: string; userId: string; eventId: string; sessionIds?: string[]; startsAt?: Date | null; endsAt?: Date | null },
 ) {
   const event = await db.event.findFirst({
-    where: { id: input.eventId, organizationId: input.organizationId },
+    where: { id: input.eventId, ...teamEventWhere(input.organizationId) },
     select: { id: true, sessions: { where: { cancelledAt: null }, select: { id: true } } },
   });
   if (!event) throw new DomainError("NOT_FOUND", "Evento no encontrado.");
@@ -115,11 +126,17 @@ export async function setSalesAssignment(
 
 /**
  * Suma una función a lo que vende una cuenta (desde la pantalla de la función), sin tocar lo demás que ya tiene. Si ya
- * vende el evento completo o esa función, no hace nada (o la vuelve a activar).
+ * vende el evento completo o esa función, no hace nada (o la vuelve a activar). La cuenta puede ser de quien maneja el
+ * evento o del equipo del cliente.
  */
 export async function addSessionSeller(input: { organizationId: string; userId: string; sessionId: string }) {
-  const session = await prisma.eventSession.findFirst({ where: { id: input.sessionId, event: { organizationId: input.organizationId } }, select: { id: true, eventId: true } });
-  const membership = await prisma.membership.findFirst({ where: { userId: input.userId, organizationId: input.organizationId, role: { in: ["CASHIER", "PROMOTER", "BAR"] } } });
+  const session = await prisma.eventSession.findFirst({
+    where: { id: input.sessionId, event: { organizationId: input.organizationId } },
+    select: { id: true, eventId: true, event: { select: { organizationId: true, client: { select: { teamOrganizationId: true } } } } },
+  });
+  const membership = session
+    ? await prisma.membership.findFirst({ where: { userId: input.userId, organizationId: { in: eventTeamIds(session.event) }, role: { in: ["CASHIER", "PROMOTER", "BAR"] } } })
+    : null;
   if (!session || !membership) throw new DomainError("NOT_FOUND", "Función o cuenta no encontrada.");
   const existing = await prisma.salesAssignment.findFirst({
     where: { userId: input.userId, eventId: session.eventId, OR: [{ sessionId: null }, { sessionId: session.id }] },
@@ -129,12 +146,12 @@ export async function addSessionSeller(input: { organizationId: string; userId: 
 }
 
 export async function removeSalesAssignment(organizationId: string, assignmentId: string) {
-  const { count } = await prisma.salesAssignment.deleteMany({ where: { id: assignmentId, event: { organizationId } } });
+  const { count } = await prisma.salesAssignment.deleteMany({ where: { id: assignmentId, event: teamEventWhere(organizationId) } });
   return count > 0;
 }
 
 export async function toggleSalesAssignment(organizationId: string, assignmentId: string) {
-  const assignment = await prisma.salesAssignment.findFirst({ where: { id: assignmentId, event: { organizationId } } });
+  const assignment = await prisma.salesAssignment.findFirst({ where: { id: assignmentId, event: teamEventWhere(organizationId) } });
   if (!assignment) return null;
   return prisma.salesAssignment.update({ where: { id: assignment.id }, data: { active: !assignment.active } });
 }
@@ -166,16 +183,17 @@ export async function setDoorRedeemNfc(input: { organizationId: string; userId: 
 
 /**
  * Quién puede vender una función: los cajeros que venden todo, y los cajeros y promotores que la tienen asignada (la
- * función o su evento completo), con su vigencia.
+ * función o su evento completo), con su vigencia. `organizationIds`: quien maneja el evento y el equipo de su cliente.
  */
-export async function sessionSellers(session: { id: string; eventId: string }, organizationId: string) {
+export async function sessionSellers(session: { id: string; eventId: string }, organizationIds: string[]) {
+  const organizationId = { in: organizationIds };
   const [allScope, assigned] = await Promise.all([
     prisma.membership.findMany({
       where: { organizationId, role: "CASHIER", salesScope: "ALL", user: { active: true } },
       select: { user: { select: { id: true, name: true, email: true } } },
     }),
     prisma.salesAssignment.findMany({
-      where: { OR: [{ sessionId: session.id }, { eventId: session.eventId, sessionId: null }], event: { organizationId } },
+      where: { OR: [{ sessionId: session.id }, { eventId: session.eventId, sessionId: null }], user: { memberships: { some: { organizationId } } } },
       include: { user: { select: { id: true, name: true, email: true, active: true, memberships: { where: { organizationId }, select: { role: true } } } } },
     }),
   ]);

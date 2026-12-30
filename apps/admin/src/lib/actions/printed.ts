@@ -181,9 +181,16 @@ export async function uploadTicketArtAction(_prev: FormState, formData: FormData
     data: { organizationId: staff.organization.id, name: name.slice(0, 60), mimeType: isPng ? "image/png" : "image/jpeg", data: bytes },
   });
   await logAudit({ actorType: "staff", actorId: staff.id, action: "print.art.upload", entity: "TicketArt", entityId: art.id });
+  // Los lotes de esta función que estaban en blanco lo toman ya: si no, al volver a imprimirlos seguían saliendo sin él.
+  const sessionId = String(formData.get("sessionId") ?? "");
+  const { count } =
+    sessionId && formData.get("applyToBatches") === "on"
+      ? await prisma.printBatch.updateMany({ where: { sessionId, artId: null, session: { event: { organizationId: staff.organization.id } } }, data: { artId: art.id } })
+      : { count: 0 };
   const back = String(formData.get("back") ?? "");
   if (back.startsWith("/")) revalidatePath(back);
-  return { ok: true, message: `Diseño "${art.name}" guardado: viene elegido al crear un lote, y en un lote ya creado se pone desde su página.` };
+  const applied = count === 0 ? "" : count === 1 ? " Se puso en el lote que no tenía." : ` Se puso en los ${count} lotes que no tenían.`;
+  return { ok: true, message: `Diseño "${art.name}" guardado.${applied} Viene elegido para los lotes nuevos y para imprimir toda la función.` };
 }
 
 /** Pone, cambia o quita el diseño de fondo de un lote ya creado (solo cambia cómo se imprime, no las entradas). */

@@ -15,12 +15,13 @@ import {
   settlePromoterCommission,
   unassignPromoter,
 } from "@ticketera/db";
+import { accountOrganizationId } from "@/lib/account-scope";
 import { logAudit } from "@/lib/audit";
 import { type FormState } from "@/lib/forms";
 import { sendOrderTicketsEmail } from "@/lib/mail";
 import { promoterPaymentProvider, simulatedPaymentsAllowed } from "@/lib/promoter-payments";
 import { readSessionPick } from "@/lib/session-pick";
-import { ROLES, requireAccountAdmin, requireEditor } from "@/lib/session";
+import { ROLES, requireAccountAdmin, requireEditor, workEvents } from "@/lib/session";
 import type { PosState } from "./pos";
 
 /** "10" o "10,50" bolivianos -> centavos; null si no es un monto. */
@@ -63,8 +64,11 @@ export async function assignPromoterAction(_prev: FormState, formData: FormData)
   const userId = String(formData.get("userId") ?? "");
   const read = readAssignment(formData);
   if (!read.ok) return read.error;
+  // iPass maneja a los promotores de cualquier organizador: el evento tiene que ser del mismo que la cuenta.
+  const organizationId = await accountOrganizationId(staff, userId);
+  if (!organizationId) return { error: "Promotor no encontrado." };
   try {
-    const { assignment, code, scope } = await assignPromoter({ organizationId: staff.organization.id, userId, ...read.value });
+    const { assignment, code, scope } = await assignPromoter({ organizationId, userId, ...read.value });
     await logAudit({
       actorType: "staff",
       actorId: staff.id,
@@ -132,8 +136,10 @@ export async function updatePromoterPhoneAction(_prev: FormState, formData: Form
   const userId = String(formData.get("userId") ?? "");
   const phone = String(formData.get("phone") ?? "").trim();
   if (phone && phone.replace(/\D/g, "").length < 7) return { fieldErrors: { phone: "El teléfono no parece un número (ej. 77123456)." } };
+  const organizationId = await accountOrganizationId(staff, userId);
+  if (!organizationId) return { error: "Promotor no encontrado." };
   const { count } = await prisma.staffUser.updateMany({
-    where: { id: userId, memberships: { some: { organizationId: staff.organization.id, role: "PROMOTER" } } },
+    where: { id: userId, memberships: { some: { organizationId, role: "PROMOTER" } } },
     data: { phone: phone || null },
   });
   if (count === 0) return { error: "Promotor no encontrado." };
@@ -146,8 +152,10 @@ export async function updatePromoterPhoneAction(_prev: FormState, formData: Form
 export async function settlePromoterAction(_prev: FormState, formData: FormData): Promise<FormState> {
   const staff = await requireEditor();
   const userId = String(formData.get("userId") ?? "");
+  const organizationId = await accountOrganizationId(staff, userId);
+  if (!organizationId) return { error: "Promotor no encontrado." };
   try {
-    const payout = await settlePromoterCommission({ organizationId: staff.organization.id, promoterId: userId, staffId: staff.id, note: String(formData.get("note") ?? "") });
+    const payout = await settlePromoterCommission({ organizationId, promoterId: userId, staffId: staff.id, note: String(formData.get("note") ?? "") });
     revalidatePath(`/promotores/${userId}`);
     revalidatePath("/promotores");
     return { ok: true, message: `Liquidado: ${payout.orders} venta(s).` };
@@ -161,7 +169,8 @@ export async function unassignPromoterAction(_prev: FormState, formData: FormDat
   const staff = await requireEditor();
   const userId = String(formData.get("userId") ?? "");
   const eventId = String(formData.get("eventId") ?? "");
-  if (!(await unassignPromoter(staff.organization.id, userId, eventId))) return { error: "Asignación no encontrada." };
+  const organizationId = await accountOrganizationId(staff, userId);
+  if (!organizationId || !(await unassignPromoter(organizationId, userId, eventId))) return { error: "Asignación no encontrada." };
   await logAudit({ actorType: "staff", actorId: staff.id, action: "promoter.unassign", entity: "StaffUser", entityId: userId, data: { eventId } });
   revalidatePath(`/promotores/${userId}`);
   revalidatePath("/promotores");
@@ -176,7 +185,7 @@ export async function promoterSellAction(_prev: PosState, formData: FormData): P
   const staff = await requireEditor(ROLES.promoter);
   const sessionId = String(formData.get("sessionId") ?? "");
   const session = await prisma.eventSession.findFirst({
-    where: { id: sessionId, event: { organizationId: staff.organization.id, promoters: { some: { userId: staff.id } } } },
+    where: { id: sessionId, event: { ...workEvents(staff), promoters: { some: { userId: staff.id } } } },
   });
   if (!session) return { error: "Esta función no es de un evento que tengas asignado." };
 

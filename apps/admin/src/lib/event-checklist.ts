@@ -15,6 +15,8 @@ type ChecklistEvent = {
   clientId?: string | null;
   clientAccessEnabled?: boolean;
   clientAccessUntil?: Date | null;
+  /** El cliente es un organizador con administradores: lo ve con sus cuentas desde que se activa. */
+  clientTeam?: boolean;
   sessions: {
     id: string;
     startsAt: Date;
@@ -38,7 +40,7 @@ function controlChecks(event: ChecklistEvent, venueCount: number): EventCheck[] 
   const some = event.sessions.length > 0;
   // El acceso del cliente tiene que llegar al menos hasta la última función.
   const last = Math.max(0, ...event.sessions.map((s) => s.startsAt.getTime()));
-  const clientSees = Boolean(event.clientAccessEnabled && event.clientAccessUntil && event.clientAccessUntil.getTime() > last);
+  const clientSees = Boolean(event.clientTeam || (event.clientAccessEnabled && event.clientAccessUntil && event.clientAccessUntil.getTime() > last));
   return [
     { done: venueCount > 0 || some, required: true, text: "Un recinto", href: `/eventos/${event.id}/asistente/lugar`, action: "Elegir o crear" },
     { done: some, required: true, text: `${noun.One} con día y hora`, href: `/eventos/${event.id}/asistente/lugar`, action: `Agregar ${noun.one}` },

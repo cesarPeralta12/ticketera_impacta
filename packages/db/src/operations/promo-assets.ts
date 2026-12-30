@@ -5,6 +5,7 @@
 import { PROMO_ASSET_ACCEPT_MESSAGE, PROMO_ASSET_MAX_BYTES, promoAssetExpiry, safePromoAssetName } from "@ticketera/core";
 import { prisma } from "../client";
 import { DomainError, audit } from "./shared";
+import { teamEventWhere } from "./team";
 
 /** Hasta cuándo está disponible el material de un evento (sin funciones: no vence hasta que haya una). */
 export async function promoAssetsExpiry(eventId: string): Promise<Date | null> {
@@ -87,8 +88,9 @@ export async function getPromoAssetFile(
     where: {
       id: assetId,
       event: {
-        organizationId: who.organizationId,
-        ...(who.asManager ? {} : { promoters: { some: { userId: who.userId, user: { active: true } } } }),
+        ...(who.asManager
+          ? { organizationId: who.organizationId }
+          : { ...teamEventWhere(who.organizationId), promoters: { some: { userId: who.userId, user: { active: true } } } }),
       },
     },
     select: { fileName: true, mimeType: true, eventId: true, thumb: part === "thumb", data: part === "data" },
@@ -103,7 +105,7 @@ export async function getPromoAssetFile(
 /** Material de los eventos asignados a un promotor (sin bytes), con la fecha en que deja de estar disponible. */
 export async function promoAssetsForPromoter(userId: string, organizationId: string, now = new Date()) {
   const rows = await prisma.eventPromoAsset.findMany({
-    where: { event: { organizationId, promoters: { some: { userId } } } },
+    where: { event: { ...teamEventWhere(organizationId), promoters: { some: { userId } } } },
     orderBy: { createdAt: "asc" },
     select: META,
   });

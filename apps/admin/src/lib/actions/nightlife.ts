@@ -6,11 +6,11 @@ import { MAX_REPEAT_WEEKS } from "@ticketera/core";
 import { DomainError, getVoucher, prisma, redeemVoucher, repeatWeeklyNights, type Voucher } from "@ticketera/db";
 import { intField, type FormState } from "@/lib/forms";
 import { staffCanSell } from "@/lib/sales-access";
-import { READ_ONLY_MESSAGE, ROLES, requireEditor, requireStaff, type Staff } from "@/lib/session";
+import { READ_ONLY_MESSAGE, ROLES, requireEditor, requireStaff, type Staff, workEvents } from "@/lib/session";
 
 /** Noche de la organización: la Barra y "Repetir noches" solo tocan las propias (un cajero, solo las que tiene asignadas). */
 async function ownNight(staff: Staff, sessionId: string) {
-  const night = await prisma.eventSession.findFirst({ where: { id: sessionId, event: { organizationId: staff.organization.id } } });
+  const night = await prisma.eventSession.findFirst({ where: { id: sessionId, event: workEvents(staff) } });
   return night && (await staffCanSell(staff, night)) ? night : null;
 }
 

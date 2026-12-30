@@ -6,7 +6,7 @@ import { formatDateTime, formatMoney } from "@ticketera/core";
 import { getTableStates, prisma, type TableLiveStatus } from "@ticketera/db";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { staffCanSell } from "@/lib/sales-access";
-import { ROLES, can, requireStaff } from "@/lib/session";
+import { ROLES, can, requireStaff, workEvents } from "@/lib/session";
 
 export const metadata: Metadata = { title: "Mesas" };
 
@@ -24,7 +24,7 @@ export default async function TablesPage({ params }: Props) {
   const staff = await requireStaff([...ROLES.manage, ...ROLES.pos]);
   const { sessionId } = await params;
   const session = await prisma.eventSession.findFirst({
-    where: { id: sessionId, event: { organizationId: staff.organization.id } },
+    where: { id: sessionId, event: workEvents(staff) },
     select: { id: true, eventId: true, startsAt: true, event: { select: { title: true } }, venue: { select: { name: true, timezone: true } } },
   });
   if (!session) notFound();

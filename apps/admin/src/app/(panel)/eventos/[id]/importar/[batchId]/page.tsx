@@ -5,6 +5,7 @@ import { connection } from "next/server";
 import { formatDateTime, formatMoney } from "@ticketera/core";
 import { getImportContext, getImportSummary, prisma } from "@ticketera/db";
 import { ActionForm } from "@/components/action-form";
+import { ArtSelect } from "@/components/art-select";
 import { confirmImportAction, discardImportAction, emailImportAction, undoImportAction } from "@/lib/actions/imports";
 import { PAPER_FORMATS, PAPER_LABEL } from "@/lib/print/tickets-pdf";
 import { IMPORT_STATUS, ticketStatusLabel } from "@/lib/labels";
@@ -32,6 +33,7 @@ export default async function ImportBatchPage({ params }: Props) {
   const currency = staff.organization.currency;
   const status = IMPORT_STATUS[batch.status];
   const editable = !staff.readOnly;
+  const arts = await prisma.ticketArt.findMany({ where: { organizationId: staff.organization.id }, orderBy: { createdAt: "desc" }, select: { id: true, name: true } });
   // Evento de control: se cargan accesos con su código, sin cobro y sin enviar nada a nadie.
   const control = event.mode === "CONTROL";
   const noun = control ? { one: "acceso", many: "accesos", Many: "Accesos", type: "Tipo de acceso" } : { one: "entrada", many: "entradas", Many: "Entradas", type: "Tipo de entrada" };
@@ -316,6 +318,10 @@ export default async function ImportBatchPage({ params }: Props) {
                       <option value="nombre">Por nombre</option>
                       <option value="serie">Como en el archivo</option>
                     </select>
+                  </label>
+                  <label className="label">
+                    Diseño de fondo
+                    <ArtSelect name="diseno" arts={arts} />
                   </label>
                   <button type="submit" className="btn">
                     PDF de todas

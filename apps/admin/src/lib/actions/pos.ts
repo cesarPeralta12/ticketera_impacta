@@ -3,7 +3,7 @@
 import { redirect } from "next/navigation";
 import { DOCUMENT_ERROR, checkoutSchema } from "@ticketera/core";
 import { BOX_OFFICE_BUYER, DomainError, POS_METHODS, prisma, sellAtBoxOffice, type PosMethod } from "@ticketera/db";
-import { ROLES, requireEditor } from "@/lib/session";
+import { ROLES, requireEditor, workEvents } from "@/lib/session";
 
 export type PosState = {
   error?: string;
@@ -19,7 +19,7 @@ export async function sellAction(_prev: PosState, formData: FormData): Promise<P
   if (!POS_METHODS.includes(method)) return { error: "Elige cómo pagó el cliente." };
 
   const session = await prisma.eventSession.findFirst({
-    where: { id: sessionId, event: { organizationId: staff.organization.id } },
+    where: { id: sessionId, event: workEvents(staff) },
   });
   if (!session) return { error: "Función no encontrada." };
 

@@ -50,9 +50,11 @@ export type PrintableTicket = {
   seat: string | null;
   conditions: string[];
   barcode: boolean;
+  /** Diseño de fondo (una de las imágenes que recibe `ticketsPdf`), o null si va en blanco. */
+  artId: string | null;
 };
 
-export type TicketArtImage = { bytes: Uint8Array; mimeType: string } | null;
+export type TicketArtImage = { id: string; bytes: Uint8Array; mimeType: string };
 
 const MM = 72 / 25.4;
 const mm = (v: number) => v * MM;
@@ -299,8 +301,8 @@ function cropMarks(page: PDFPage, trim: Box) {
   for (const [x1, y1, x2, y2] of marks) page.drawLine({ start: { x: x1, y: y1 }, end: { x: x2, y: y2 }, thickness: 0.25, color: rgb(0, 0, 0) });
 }
 
-/** Arma el PDF. Lo grande (cientos de entradas) se dibuja igual: son vectores. */
-export async function ticketsPdf(tickets: PrintableTicket[], format: PaperFormat, artImage: TicketArtImage = null): Promise<Uint8Array> {
+/** Arma el PDF. Lo grande (cientos de entradas) se dibuja igual: son vectores, y cada diseño de fondo se guarda una sola vez. */
+export async function ticketsPdf(tickets: PrintableTicket[], format: PaperFormat, arts: TicketArtImage[] = []): Promise<Uint8Array> {
   const pdf = await PDFDocument.create();
   pdf.setTitle(`Entradas · ${tickets[0]?.eventTitle ?? "iPass"}`);
   pdf.setCreator("iPass");
@@ -309,7 +311,9 @@ export async function ticketsPdf(tickets: PrintableTicket[], format: PaperFormat
     bold: await pdf.embedFont(StandardFonts.HelveticaBold),
     mono: await pdf.embedFont(StandardFonts.Courier),
   };
-  const art = artImage ? (artImage.mimeType === "image/png" ? await pdf.embedPng(artImage.bytes) : await pdf.embedJpg(artImage.bytes)) : null;
+  const images = new Map<string, PDFImage>();
+  for (const a of arts) images.set(a.id, a.mimeType === "image/png" ? await pdf.embedPng(a.bytes) : await pdf.embedJpg(a.bytes));
+  const artOf = (t: PrintableTicket) => (t.artId ? (images.get(t.artId) ?? null) : null);
 
   if (format === "termica") {
     for (const t of tickets) {
@@ -325,6 +329,7 @@ export async function ticketsPdf(tickets: PrintableTicket[], format: PaperFormat
       const page = pdf.addPage([trimW + 2 * (bleed + slug), trimH + 2 * (bleed + slug)]);
       const trim: Box = { x: bleed + slug, y: bleed + slug, w: trimW, h: trimH };
       // El arte llega hasta el sangrado; los textos quedan dentro del área segura.
+      const art = artOf(t);
       if (art) drawCover(page, art, { x: slug, y: slug, w: trimW + 2 * bleed, h: trimH + 2 * bleed });
       drawWideTicket(page, t, trim, fonts, null, { stub: true });
       cropMarks(page, trim);
@@ -337,7 +342,7 @@ export async function ticketsPdf(tickets: PrintableTicket[], format: PaperFormat
       const page = pdf.addPage([pageW, pageH]);
       tickets.slice(i, i + perPage).forEach((t, k) => {
         const box: Box = { x: 0, y: pageH - (k + 1) * h, w: pageW, h };
-        drawWideTicket(page, t, box, fonts, art, { stub: true });
+        drawWideTicket(page, t, box, fonts, artOf(t), { stub: true });
         if (k < perPage - 1) dashedLine(page, mm(2), box.y, pageW - mm(2), box.y);
       });
     }

@@ -1,10 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { sameName } from "@/lib/same-name";
 
 export type AccountOrg = { id: string; name: string; platform: boolean; nightlife: boolean };
-export type AccountClient = { id: string; name: string };
+export type AccountClient = { id: string; name: string; teamOrganizationId: string | null };
 
 const LABEL = {
   OPERATOR: "Operador de puerta",
@@ -18,7 +17,7 @@ const LABEL = {
 
 type Role = keyof typeof LABEL;
 
-/** Personal de operación: trabaja solo los eventos de la organización a la que pertenece su cuenta. */
+/** Personal de operación: trabaja los eventos de su organización y, si es cliente de iPass, los que iPass le opera. */
 const OPERATION_ROLES: Role[] = ["OPERATOR", "CASHIER", "BAR", "PROMOTER"];
 
 /**
@@ -56,8 +55,8 @@ export function AccountFields({
   ];
   const [role, setRole] = useState<Role>("OPERATOR");
   const effectiveRole = roles.includes(role) ? role : "OPERATOR";
-  // La misma empresa puede ser organizador y cliente de iPass: el personal de un evento con cliente es de iPass.
-  const alsoClient = !org.platform && clients.some((c) => sameName(c.name, org.name));
+  // El organizador también es cliente de iPass: su equipo trabaja los eventos que iPass le opera.
+  const isClient = !org.platform && clients.some((c) => c.teamOrganizationId === org.id);
 
   return (
     <>
@@ -84,22 +83,27 @@ export function AccountFields({
         </select>
       </label>
       {chooseOrg && org.platform && OPERATION_ROLES.includes(effectiveRole) && (
+        <p role="note" className="basis-full rounded-md bg-[var(--surface-2)] px-3 py-2 text-sm text-[var(--ink-muted)]">
+          Será personal de <strong>iPass</strong>. Si la persona es de un organizador o boliche, elígelo en <strong>«Para»</strong>: queda en su
+          grupo y también puede trabajar los eventos que iPass le maneja.
+        </p>
+      )}
+      {chooseOrg && org.platform && (effectiveRole === "ADMIN" || effectiveRole === "OWNER") && (
         <p role="note" className="basis-full rounded-md bg-[var(--warn-soft)] px-3 py-2 text-sm text-[var(--warn)]">
-          Esta cuenta trabajará los eventos que maneja <strong>iPass</strong>, también los que tienen un cliente puesto. Para un
-          boliche u organizador que tiene sus propios eventos (por ejemplo, la puerta o la barra de Forum Club), elígelo en{" "}
-          <strong>«Para»</strong>.
+          Ojo: en iPass, esta cuenta <strong>ve y cambia todo</strong>: eventos, ventas y cuentas de todos los organizadores. Para que alguien vea
+          solo lo de su empresa, elige su organizador en <strong>«Para»</strong>.
         </p>
       )}
       {chooseOrg && !org.platform && OPERATION_ROLES.includes(effectiveRole) && (
-        <p role="note" className="basis-full rounded-md bg-[var(--warn-soft)] px-3 py-2 text-sm text-[var(--warn)]">
-          Esta cuenta solo verá los eventos creados dentro de <strong>{org.name}</strong>.
-          {alsoClient && (
-            <>
-              {" "}
-              Ojo: «{org.name}» también es cliente de iPass. Si va a trabajar un evento de iPass que dice «Cliente: {org.name}», elige{" "}
-              <strong>iPass</strong> en <strong>«Para»</strong>.
-            </>
-          )}
+        <p role="note" className="basis-full rounded-md bg-[var(--surface-2)] px-3 py-2 text-sm text-[var(--ink-muted)]">
+          Podrás asignarle los eventos de <strong>{org.name}</strong>
+          {isClient ? " y los que iPass le maneja como cliente." : ". Cuando iPass le maneje un evento (en el evento, «Cliente»), también ese."}
+        </p>
+      )}
+      {chooseOrg && !org.platform && effectiveRole === "ADMIN" && (
+        <p role="note" className="basis-full rounded-md bg-[var(--surface-2)] px-3 py-2 text-sm text-[var(--ink-muted)]">
+          Verá solo lo de <strong>{org.name}</strong>: sus eventos, ventas e ingresos{isClient && ", también los que iPass le maneja"}. No ve nada de otros
+          organizadores.
         </p>
       )}
       {org.platform && effectiveRole === "CLIENT" && (

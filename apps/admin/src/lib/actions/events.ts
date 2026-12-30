@@ -31,6 +31,7 @@ import {
   EventMode,
   Prisma,
   clientAccessOpen,
+  clientForOrganizer,
   createEventWithinLimit,
   deleteEventCompletely,
   duplicateSession,
@@ -40,11 +41,13 @@ import {
   publicationProblem,
   setTicketTypeQrMode,
   submitEventForReview,
+  teamManagers,
 } from "@ticketera/db";
 import { formObject, intField, moneyField, zodErrors, type FormState } from "@/lib/forms";
 import { allowedCategories, requireEditor } from "@/lib/session";
 import { logAudit } from "@/lib/audit";
 import { notifyCashless } from "@/lib/cashless";
+import { ORGANIZER_PREFIX } from "@/lib/client-choices";
 
 async function audit(actorId: string, action: string, entity: string, entityId: string, data?: object) {
   await logAudit({ actorType: "staff", actorId, action, entity, entityId, data: data ? JSON.parse(JSON.stringify(data)) : undefined });
@@ -133,11 +136,17 @@ function eventData(input: z.infer<typeof eventSchema>) {
   };
 }
 
-/** El cliente elegido tiene que ser de la organización; vacío = evento propio de IMPACTA. */
-async function checkClient(organizationId: string, clientId: string | undefined) {
-  if (!clientId) return { ok: true as const, clientId: null, name: null };
-  const client = await prisma.client.findFirst({ where: { id: clientId, organizationId } });
-  return client ? { ok: true as const, clientId: client.id, name: client.name } : { ok: false as const };
+/**
+ * El cliente elegido tiene que ser de la organización; vacío = evento propio de IMPACTA. También puede ser un organizador
+ * que todavía no era cliente de iPass: se le crea el cliente y quedan unidos.
+ */
+async function checkClient(organization: { id: string; isPlatform: boolean }, clientId: string | undefined) {
+  if (!clientId) return { ok: true as const, clientId: null, name: null, teamId: null };
+  const client =
+    organization.isPlatform && clientId.startsWith(ORGANIZER_PREFIX)
+      ? await clientForOrganizer(organization.id, clientId.slice(ORGANIZER_PREFIX.length))
+      : await prisma.client.findFirst({ where: { id: clientId, organizationId: organization.id } });
+  return client ? { ok: true as const, clientId: client.id, name: client.name, teamId: client.teamOrganizationId } : { ok: false as const };
 }
 
 async function uniqueSlug(title: string, excludeId?: string) {
@@ -161,7 +170,7 @@ export async function createEventAction(_prev: FormState, formData: FormData): P
   if (!allowedCategories(staff).includes(parsed.data.category)) return { fieldErrors: { category: "Categoría no disponible para este organizador." } };
   const modeError = controlModeError(staff, parsed.data.mode);
   if (modeError) return modeError;
-  const client = await checkClient(staff.organization.id, parsed.data.clientId);
+  const client = await checkClient(staff.organization, parsed.data.clientId);
   if (!client.ok) return { fieldErrors: { clientId: "Cliente no encontrado." } };
   const control = parsed.data.mode === "CONTROL";
 
@@ -199,7 +208,7 @@ export async function updateEventAction(_prev: FormState, formData: FormData): P
   if (!allowedCategories(staff).includes(parsed.data.category)) return { fieldErrors: { category: "Categoría no disponible para este organizador." } };
   const modeError = controlModeError(staff, parsed.data.mode, event.mode);
   if (modeError) return modeError;
-  const client = await checkClient(staff.organization.id, parsed.data.clientId);
+  const client = await checkClient(staff.organization, parsed.data.clientId);
   if (!client.ok) return { fieldErrors: { clientId: "Cliente no encontrado." } };
   if (parsed.data.mode !== event.mode) {
     // Cambiar de venta a invitados o a control (o al revés) con entradas emitidas mezclaría los flujos.
@@ -232,7 +241,11 @@ export async function updateEventAction(_prev: FormState, formData: FormData): P
   // También si le quitaron «Usa cashless»: cashless lo marca así.
   notifyCashless(event.id, { force: event.cashless });
   revalidatePath(`/eventos/${event.id}`);
-  // Elegir el cliente no le muestra el evento: el acceso se abre aparte.
+  if (client.teamId && client.clientId !== event.clientId && (await teamManagers(client.teamId)) > 0) {
+    const when = event.status === "DRAFT" ? "lo verá cuando lo publiques" : "ya lo ve";
+    return { ok: true, message: `Cambios guardados. ${client.name} ${when}, sin poder cambiarlo. A su personal asígnaselo en Usuarios.` };
+  }
+  // Un cliente sin organizador propio no ve el evento con solo elegirlo: el acceso se abre aparte.
   if (client.name && client.clientId !== event.clientId && !clientAccessOpen(event)) {
     return { ok: true, message: `Cambios guardados. ${client.name} todavía no ve el evento: ábrele el acceso arriba, en «Espacio del cliente».` };
   }

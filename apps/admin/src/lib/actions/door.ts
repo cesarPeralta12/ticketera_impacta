@@ -1,8 +1,8 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { prisma, revokeDevice, setDoorRedeemNfc } from "@ticketera/db";
-import { accountOrganizationId, organizationScope } from "@/lib/account-scope";
+import { prisma, revokeDevice, setDoorRedeemNfc, teamEventWhere } from "@ticketera/db";
+import { accountOrganizationId, assignmentScope, organizationScope } from "@/lib/account-scope";
 import { logAudit } from "@/lib/audit";
 import type { FormState } from "@/lib/forms";
 import { ROLES, requireEditor } from "@/lib/session";
@@ -24,7 +24,8 @@ export async function assignDoorAction(_prev: FormState, formData: FormData): Pr
   if (!operator || !organizationId) return { error: "Portero no encontrado." };
 
   const session = await prisma.eventSession.findFirst({
-    where: { id: String(formData.get("sessionId")), event: { organizationId } },
+    // Los de su organización y los que iPass le opera a esa organización.
+    where: { id: String(formData.get("sessionId")), event: teamEventWhere(organizationId) },
     select: { id: true, venueId: true, eventId: true },
   });
   if (!session) return { error: "Elige una función." };
@@ -57,8 +58,9 @@ export async function assignDoorAction(_prev: FormState, formData: FormData): Pr
 
 export async function unassignDoorAction(_prev: FormState, formData: FormData): Promise<FormState> {
   const staff = await requireEditor(ROLES.users);
+  const scope = assignmentScope(staff);
   const assignment = await prisma.doorAssignment.findFirst({
-    where: { id: String(formData.get("assignmentId")), session: { event: organizationScope(staff) } },
+    where: { id: String(formData.get("assignmentId")), ...(scope ? { session: { event: scope.event }, user: scope.user } : {}) },
     include: { session: { select: { eventId: true } } },
   });
   if (!assignment) return { error: "Asignación no encontrada." };

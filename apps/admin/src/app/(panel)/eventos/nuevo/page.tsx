@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { eventLimitMessage, getEventQuota, prisma } from "@ticketera/db";
+import { eventLimitMessage, getEventQuota } from "@ticketera/db";
 import { ActionForm } from "@/components/action-form";
 import { createEventAction } from "@/lib/actions/events";
+import { clientChoices } from "@/lib/client-choices";
 import { redirect } from "next/navigation";
 import { ROLES, allowedCategories, isNightlife, requireStaff } from "@/lib/session";
 import { WizardSteps } from "@/components/wizard-steps";
@@ -16,11 +17,7 @@ export default async function NewEventPage({ searchParams }: { searchParams: Pro
   const control = staff.platform && (await searchParams).modo === "control";
   // Crear es de IMPACTA: una cuenta de solo lectura vuelve a la lista.
   if (staff.readOnly) redirect("/eventos");
-  const clients = await prisma.client.findMany({
-    where: { organizationId: staff.organization.id },
-    orderBy: { name: "asc" },
-    select: { id: true, name: true },
-  });
+  const clients = staff.organization.isPlatform ? await clientChoices(staff.organization.id) : null;
   // IMPACTA no tiene tope; un organizador, el que le fijó IMPACTA.
   const quota = staff.platform ? null : await getEventQuota(staff.organization.id);
   return (
@@ -49,7 +46,7 @@ export default async function NewEventPage({ searchParams }: { searchParams: Pro
       )}
       <ActionForm action={createEventAction} className="card flex flex-col gap-5 p-6">
         <EventFields
-          clients={staff.organization.isPlatform ? clients : null}
+          clients={clients}
           categories={allowedCategories(staff)}
           cashlessOption={staff.platform}
           controlOption={staff.platform}

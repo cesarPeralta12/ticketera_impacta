@@ -8,7 +8,7 @@ import { CopyButton } from "@/components/copy-button";
 import { PosForm } from "@/app/(panel)/boleteria/[sessionId]/pos-form";
 import { POS_SESSION_INCLUDE, posOffer } from "@/lib/pos-offer";
 import { staffCanSell } from "@/lib/sales-access";
-import { ROLES, requireStaff } from "@/lib/session";
+import { ROLES, requireStaff, workEvents } from "@/lib/session";
 
 export const metadata: Metadata = { title: "Vender" };
 
@@ -20,7 +20,7 @@ export default async function PromoterSellPage({ params }: { params: Promise<{ s
     where: {
       id: (await params).sessionId,
       cancelledAt: null,
-      event: { organizationId: staff.organization.id, status: "PUBLISHED", mode: "TICKETING", promoters: { some: { userId: staff.id } } },
+      event: { ...workEvents(staff), status: "PUBLISHED", mode: "TICKETING", promoters: { some: { userId: staff.id } } },
     },
     include: { ...POS_SESSION_INCLUDE, event: { include: { promoters: { where: { userId: staff.id } } } } },
   });

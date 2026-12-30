@@ -6,7 +6,7 @@ import { MAX_PRINT_BATCH, formatDateTime } from "@ticketera/core";
 import { canManageWristbands, canRedeemSession, listWristbandBatches, prisma, wristbandTypes } from "@ticketera/db";
 import { ActionForm } from "@/components/action-form";
 import { createWristbandBatchAction } from "@/lib/actions/wristbands";
-import { ROLES, requireStaff } from "@/lib/session";
+import { ROLES, requireStaff, workEvents } from "@/lib/session";
 
 export const metadata: Metadata = { title: "Carga de manillas" };
 
@@ -16,7 +16,7 @@ export default async function WristbandBatchesPage({ params }: Props) {
   await connection();
   const staff = await requireStaff(ROLES.pos);
   const session = await prisma.eventSession.findFirst({
-    where: { id: (await params).sessionId, cancelledAt: null, event: { organizationId: staff.organization.id } },
+    where: { id: (await params).sessionId, cancelledAt: null, event: workEvents(staff) },
     include: { event: { select: { title: true } }, venue: { select: { name: true, timezone: true } } },
   });
   if (!session) notFound();

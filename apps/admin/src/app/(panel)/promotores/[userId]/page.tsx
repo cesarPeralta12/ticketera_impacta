@@ -3,10 +3,12 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { DEFAULT_TIMEZONE, commissionLabel, formatCode, formatDateTime, formatMoney } from "@ticketera/core";
-import { findPromoter, listPromoCodes, prisma, promoterEvents, promoterSales } from "@ticketera/db";
+import { listPromoCodes, prisma, promoterEvents, promoterSales } from "@ticketera/db";
+import { AccountMoveNotice, AccountOwnerCard } from "@/components/account-owner";
 import { ActionForm } from "@/components/action-form";
 import { CopyButton } from "@/components/copy-button";
 import { PromoterAssignmentFields } from "@/components/promoter-assignment-fields";
+import { accountOrganizationId } from "@/lib/account-scope";
 import { assignPromoterAction, settlePromoterAction, unassignPromoterAction, updatePromoterPhoneAction } from "@/lib/actions/promoters";
 import { pickerEvents } from "@/lib/picker-events";
 import { ROLES, requireStaff } from "@/lib/session";
@@ -15,40 +17,55 @@ export const metadata: Metadata = { title: "Promotor" };
 
 /**
  * Un promotor: sus eventos (funciones, comisión, cupo y vigencia: asignar, cambiar, quitar), lo que vendió, su
- * comisión por pagar con la liquidación, y su enlace.
+ * comisión por pagar con la liquidación, y su enlace. iPass abre el de cualquier organizador desde Usuarios, sin
+ * "entrar" en él: se trabaja con la organización de la cuenta.
  */
 export default async function PromoterPage({ params }: { params: Promise<{ userId: string }> }) {
   await connection();
   const staff = await requireStaff(ROLES.manage);
   const { userId } = await params;
-  const promoter = await findPromoter(prisma, staff.organization.id, userId);
-  if (!promoter) notFound();
+  const organizationId = await accountOrganizationId(staff, userId);
+  if (!organizationId) notFound();
+  const member = await prisma.membership.findFirst({
+    where: { userId, organizationId, role: "PROMOTER" },
+    select: {
+      user: { select: { id: true, name: true, email: true, phone: true, active: true } },
+      organization: { select: { id: true, name: true, isPlatform: true, currency: true } },
+    },
+  });
+  if (!member) notFound();
+  const { user: promoter, organization } = member;
+  /** De otro organizador: sus códigos y su lista de promotores se ven entrando en él. */
+  const foreign = organization.id !== staff.organization.id;
 
   const now = new Date();
   const [assignments, sales, code, events, allCodes] = await Promise.all([
     // (todos los códigos de la organización; abajo se muestran los de este promotor)
-    promoterEvents(promoter.id, staff.organization.id, now),
-    promoterSales(promoter.id, { organizationId: staff.organization.id, take: 30 }, now),
-    prisma.promoCode.findFirst({ where: { organizationId: staff.organization.id, promoterId: promoter.id, eventId: null, discountValue: 0 }, select: { code: true } }),
-    pickerEvents(staff.organization.id, now),
-    listPromoCodes(staff.organization.id, now),
+    promoterEvents(promoter.id, organization.id, now),
+    promoterSales(promoter.id, { organizationId: organization.id, take: 30 }, now),
+    prisma.promoCode.findFirst({ where: { organizationId: organization.id, promoterId: promoter.id, eventId: null, discountValue: 0 }, select: { code: true } }),
+    pickerEvents(organization.id, now),
+    listPromoCodes(organization.id, now),
   ]);
   const codes = allCodes.filter((c) => c.promoterId === promoter.id);
-  const money = (c: number) => formatMoney(c, staff.organization.currency);
+  const money = (c: number) => formatMoney(c, organization.currency);
   const assigned = new Set(assignments.map((a) => a.eventId));
   const available = events.filter((e) => !assigned.has(e.id));
   const editable = !staff.readOnly;
+  // A una cuenta desactivada no se le asigna nada, pero se le puede pagar la comisión que quedó pendiente.
+  const assignable = editable && promoter.active;
 
   return (
     <div className="space-y-6">
       <div>
-        <Link href="/promotores" className="text-sm text-[var(--ink-dim)] hover:text-[var(--ink)]">
-          ← Promotores
+        <Link href={foreign ? "/usuarios" : "/promotores"} className="text-sm text-[var(--ink-dim)] hover:text-[var(--ink)]">
+          ← {foreign ? "Usuarios" : "Promotores"}
         </Link>
         <h1 className="mt-1 text-2xl font-semibold tracking-tight">{promoter.name}</h1>
         <p className="text-sm text-[var(--ink-muted)]">
           {promoter.email}
           {promoter.phone && ` · ${promoter.phone}`}
+          {foreign && ` · ${organization.isPlatform ? "iPass" : organization.name}`}
           {code && (
             <>
               {" "}
@@ -57,6 +74,14 @@ export default async function PromoterPage({ params }: { params: Promise<{ userI
           )}
         </p>
       </div>
+
+      {!promoter.active && (
+        <p role="note" className="rounded-md bg-[var(--surface-2)] px-4 py-3 text-sm text-[var(--ink-muted)]">
+          Esta cuenta está <strong>desactivada</strong>: no puede entrar ni vender. Para asignarle eventos, actívala en Usuarios.
+        </p>
+      )}
+
+      {staff.platform && <AccountMoveNotice userId={promoter.id} organization={organization} />}
 
       <dl className="stats grid grid-cols-2 gap-3 lg:grid-cols-5">
         {[
@@ -106,7 +131,7 @@ export default async function PromoterPage({ params }: { params: Promise<{ userI
                     </span>
                     <span className="flex items-center gap-3">
                       {code && <CopyButton text={code.code} label="Copiar su código" />}
-                      {editable && (
+                      {assignable && (
                         <ActionForm action={unassignPromoterAction} confirm={`¿Quitar "${event.title}" a ${promoter.name}? Lo que ya vendió sigue sumando.`}>
                           <input type="hidden" name="userId" value={promoter.id} />
                           <input type="hidden" name="eventId" value={event.id} />
@@ -117,7 +142,7 @@ export default async function PromoterPage({ params }: { params: Promise<{ userI
                       )}
                     </span>
                   </div>
-                  {editable && pickable && (
+                  {assignable && pickable && (
                     <details className="mt-2">
                       <summary className="cursor-pointer text-xs text-[var(--accent)]">Cambiar funciones, comisión, cupo o vigencia</summary>
                       <ActionForm action={assignPromoterAction} className="mt-3 space-y-3">
@@ -146,7 +171,7 @@ export default async function PromoterPage({ params }: { params: Promise<{ userI
           </ul>
         )}
 
-        {editable &&
+        {assignable &&
           (available.length === 0 ? (
             <p className="text-sm text-[var(--ink-muted)]">{events.length === 0 ? "No hay eventos con venta y funciones por delante para asignar." : "Ya tiene todos los eventos con venta."}</p>
           ) : (
@@ -222,7 +247,7 @@ export default async function PromoterPage({ params }: { params: Promise<{ userI
       <section className="card space-y-3 p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="eyebrow">Códigos de este promotor</h2>
-          {editable && (
+          {editable && !foreign && (
             <Link href={`/promociones?promotor=${promoter.id}#nuevo`} className="btn px-3 py-1.5 text-sm">
               + Crear código con descuento para {promoter.name}
             </Link>
@@ -234,9 +259,13 @@ export default async function PromoterPage({ params }: { params: Promise<{ userI
           <ul className="divide-y divide-[var(--border)] text-sm">
             {codes.map((c) => (
               <li key={c.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
-                <Link href={`/promociones/${c.id}`} className="font-mono font-semibold text-[var(--accent)] hover:underline">
-                  {c.code}
-                </Link>
+                {foreign ? (
+                  <span className="font-mono font-semibold">{c.code}</span>
+                ) : (
+                  <Link href={`/promociones/${c.id}`} className="font-mono font-semibold text-[var(--accent)] hover:underline">
+                    {c.code}
+                  </Link>
+                )}
                 <span className="text-[var(--ink-muted)]">
                   {c.event?.title ?? "Todos los eventos"} · {c.paidUses} uso(s) pagado(s) · comisión {money(c.commission)}
                 </span>
@@ -286,6 +315,8 @@ export default async function PromoterPage({ params }: { params: Promise<{ userI
           </table>
         )}
       </section>
+
+      {staff.platform && <AccountOwnerCard userId={promoter.id} role="PROMOTER" organization={organization} />}
     </div>
   );
 }

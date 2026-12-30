@@ -8,7 +8,7 @@ import { AutoRefresh } from "@/components/auto-refresh";
 import { EventReport } from "@/components/event-report";
 import { PrintButton } from "@/components/print-button";
 import { MODE_LABEL } from "@/lib/labels";
-import { ROLES, requireStaff, visibleEvent } from "@/lib/session";
+import { ROLES, can, requireStaff, watchedEvent } from "@/lib/session";
 import { ClientControlView } from "./control-view";
 
 export const metadata: Metadata = { title: "Mi evento" };
@@ -17,11 +17,13 @@ type Props = { params: Promise<{ eventId: string }>; searchParams: Promise<{ fun
 
 export default async function ClientEventPage({ params, searchParams }: Props) {
   await connection();
-  const staff = await requireStaff(ROLES.client);
-  const event = await visibleEvent(staff, (await params).eventId);
+  const staff = await requireStaff(ROLES.watch);
+  const event = await watchedEvent(staff, (await params).eventId);
   if (!event) notFound();
+  // El dueño o administrador de un organizador lo mira con su cuenta de siempre; el cliente, con su espacio temporal.
+  const team = can(staff, ROLES.manage);
   // Evento de control: no hay ventas que mostrar, sino quién entra y qué se rechaza.
-  if (event.mode === "CONTROL") return <ClientControlView event={event} {...await searchParams} />;
+  if (event.mode === "CONTROL") return <ClientControlView event={event} team={team} {...await searchParams} />;
   const report = (await getEventReport(event.id))!;
   const tz = report.sessions[0]?.venue.timezone ?? DEFAULT_TIMEZONE;
 
@@ -30,13 +32,13 @@ export default async function ClientEventPage({ params, searchParams }: Props) {
       <AutoRefresh seconds={30} />
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <Link href="/cliente" className="text-sm text-[var(--ink-dim)] hover:text-[var(--ink)] print:hidden">
-            ← Mis eventos
+          <Link href={team ? "/eventos" : "/cliente"} className="text-sm text-[var(--ink-dim)] hover:text-[var(--ink)] print:hidden">
+            ← {team ? "Eventos" : "Mis eventos"}
           </Link>
           <h1 className="mt-1 text-2xl font-semibold tracking-tight">{event.title}</h1>
           <p className="text-sm text-[var(--ink-muted)]">
             {MODE_LABEL[event.mode]} · se actualiza cada 30 segundos
-            {event.clientAccessUntil && ` · tu acceso se cierra el ${formatDateTime(event.clientAccessUntil, tz)}`}
+            {team ? " · lo maneja iPass: aquí lo miras" : event.clientAccessUntil && ` · tu acceso se cierra el ${formatDateTime(event.clientAccessUntil, tz)}`}
           </p>
         </div>
         <PrintButton />
@@ -62,7 +64,7 @@ export default async function ClientEventPage({ params, searchParams }: Props) {
         </ul>
       </section>
 
-      {event.mode === "GUEST_LIST" && (
+      {event.mode === "GUEST_LIST" && !team && (
         <section className="card p-5 print:hidden">
           <h2 className="eyebrow mb-3">Lista de invitados</h2>
           <ul className="flex flex-col gap-2">

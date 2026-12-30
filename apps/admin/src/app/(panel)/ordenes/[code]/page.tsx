@@ -8,7 +8,7 @@ import { ActionForm } from "@/components/action-form";
 import { voidOrderAction } from "@/lib/actions/orders";
 import { CHANNEL_LABEL, ROLE_LABEL } from "@/lib/labels";
 import { paymentMethodLabel, sellerOf } from "@/lib/sales";
-import { ROLES, eventScope, requireStaff } from "@/lib/session";
+import { ROLES, eventScope, isGlobalView, requireStaff } from "@/lib/session";
 
 export const metadata: Metadata = { title: "Venta" };
 
@@ -51,7 +51,8 @@ export default async function OrderPage({ params }: { params: Promise<{ code: st
   const seller = sellerOf(order);
   const money = (c: number) => formatMoney(c, order.currency);
   const used = order.tickets.some((t) => t.status === "USED" || t.entries > 0);
-  const canVoid = !staff.readOnly && order.status === "PAID" && order.channel !== "GUEST" && order.channel !== "PRINTED";
+  const own = isGlobalView(staff) || session?.event.organizationId === staff.organization.id;
+  const canVoid = own && !staff.readOnly && order.status === "PAID" && order.channel !== "GUEST" && order.channel !== "PRINTED";
   const email = order.buyerEmail === BOX_OFFICE_BUYER.email ? null : order.buyerEmail;
 
   return (

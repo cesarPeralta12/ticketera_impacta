@@ -31,6 +31,16 @@ const COUNTED = (now: Date) => ({
 export type PromoOrderLine = PromoLine & { ticketTypeId: string };
 
 /**
+ * El código personal de un promotor del equipo del cliente (el evento es de iPass; la cuenta, de su organizador). Solo el
+ * que no descuenta nada: los descuentos de un evento los pone quien lo maneja.
+ */
+function teamPromoterCode(db: Db | Tx, eventId: string, code: string) {
+  return db.promoCode.findFirst({
+    where: { code, eventId: null, discountValue: 0, promoterId: { not: null }, organization: { teamOf: { some: { events: { some: { id: eventId } } } } } },
+  });
+}
+
+/**
  * Valida el código para esta compra y calcula su descuento. Lanza DomainError("PROMO_INVALID") con el
  * motivo que se le muestra a la persona. Con `lock` (dentro de la transacción de la orden) bloquea la
  * fila del código mientras se cuentan los usos.
@@ -51,7 +61,7 @@ export async function resolvePromo(
   const invalid = (message: string) => new DomainError("PROMO_INVALID", message);
   if (!isValidPromoCode(code)) throw invalid("Ese código no es válido.");
 
-  const promo = await db.promoCode.findFirst({ where: { organizationId: input.organizationId, code } });
+  const promo = (await db.promoCode.findFirst({ where: { organizationId: input.organizationId, code } })) ?? (await teamPromoterCode(db, input.eventId, code));
   if (!promo || (promo.eventId && promo.eventId !== input.eventId)) throw invalid("Ese código no existe o no aplica a este evento.");
   if (input.lock) await (db as Tx).$queryRaw`SELECT id FROM "PromoCode" WHERE id = ${promo.id} FOR UPDATE`;
 

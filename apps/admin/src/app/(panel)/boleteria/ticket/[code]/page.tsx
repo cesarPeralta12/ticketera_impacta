@@ -6,7 +6,7 @@ import { code128Svg, entranceText, formatCode, formatClock, formatDateTime, form
 import { BOX_OFFICE_BUYER, getOrderByCode, prisma } from "@ticketera/db";
 import { PrintButton } from "@/components/print-button";
 import { ticketQrSvg, voucherQrSvg } from "@/lib/qr";
-import { ROLES, requireStaff } from "@/lib/session";
+import { ROLES, requireStaff, workEvents } from "@/lib/session";
 
 export const metadata: Metadata = { title: "Ticket" };
 
@@ -34,9 +34,9 @@ export default async function PosTicketPage({ params, searchParams }: Props) {
   const staff = await requireStaff(ROLES.pos);
   const order = await getOrderByCode((await params).code.toUpperCase());
   const session = order?.items[0]?.ticketType.session;
-  if (!order || !session || order.channel !== "POS" || session.event.organizationId !== staff.organization.id) {
-    notFound();
-  }
+  if (!order || !session || order.channel !== "POS") notFound();
+  // De un evento en el que trabaja esta cuenta (de su organización, o de iPass si se lo opera a la suya).
+  if ((await prisma.event.count({ where: { id: session.event.id, ...workEvents(staff) } })) === 0) notFound();
   const requested = (await searchParams).formato;
   const format: PaperFormat = requested === "a4" || requested === "carta" ? requested : "termico";
   // Térmico = un ticket por hoja de 80 mm; A4 y carta = varios tickets por hoja.

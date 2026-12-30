@@ -4,7 +4,7 @@ import { formatDateTime, formatMoney, sellableCapacity } from "@ticketera/core";
 import { prisma } from "@ticketera/db";
 import { CountUp } from "@/components/count-up";
 import { GlobalDashboard } from "@/components/global-dashboard";
-import { ROLES, isGlobalView, isNightlife, requireStaff } from "@/lib/session";
+import { ROLES, eventScope, isGlobalView, isNightlife, requireStaff } from "@/lib/session";
 import { CreateEventCta } from "@/components/create-event-cta";
 
 export default async function DashboardPage() {
@@ -13,13 +13,15 @@ export default async function DashboardPage() {
   // Impacta en su propia organización ve a todos los organizadores juntos.
   if (isGlobalView(staff)) return <GlobalDashboard name={staff.name} />;
   const org = staff.organization;
-  const byOrg = { event: { organizationId: org.id } };
+  // Sus eventos y, si es cliente de iPass, los que iPass le opera.
+  const mine = eventScope(staff);
+  const byOrg = { event: mine };
 
   const [published, drafts, ticketsSold, revenue, nextSessions] = await Promise.all([
-    prisma.event.count({ where: { organizationId: org.id, status: "PUBLISHED", mode: { not: "CONTROL" } } }),
+    prisma.event.count({ where: { ...mine, status: "PUBLISHED", mode: { not: "CONTROL" } } }),
     prisma.event.count({ where: { organizationId: org.id, status: "DRAFT" } }),
     // Los accesos de un evento de control no son entradas vendidas.
-    prisma.ticket.count({ where: { status: { in: ["VALID", "USED"] }, session: { event: { organizationId: org.id, mode: { not: "CONTROL" } } } } }),
+    prisma.ticket.count({ where: { status: { in: ["VALID", "USED"] }, session: { event: { ...mine, mode: { not: "CONTROL" } } } } }),
     prisma.order.aggregate({
       _sum: { totalAmount: true },
       where: { status: "PAID", currency: org.currency, items: { some: { ticketType: { session: byOrg } } } },

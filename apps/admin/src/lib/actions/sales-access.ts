@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { DomainError, POS_METHODS, addSessionSeller, prisma, removeSalesAssignment, setSalesAssignment, toggleSalesAssignment, updateSalesSettings } from "@ticketera/db";
-import { accountOrganizationId, organizationScope } from "@/lib/account-scope";
+import { accountOrganizationId, assignmentScope } from "@/lib/account-scope";
 import { logAudit } from "@/lib/audit";
 import type { FormState } from "@/lib/forms";
 import { readSessionPick } from "@/lib/session-pick";
@@ -60,7 +60,7 @@ export async function assignCashierAction(_prev: FormState, formData: FormData):
 export async function removeSalesAssignmentAction(_prev: FormState, formData: FormData): Promise<FormState> {
   const staff = await requireEditor(ROLES.users);
   const id = String(formData.get("assignmentId") ?? "");
-  const assignment = await prisma.salesAssignment.findFirst({ where: { id, event: organizationScope(staff) }, include: { event: { select: { organizationId: true } } } });
+  const assignment = await prisma.salesAssignment.findFirst({ where: { id, ...assignmentScope(staff) }, include: { event: { select: { organizationId: true } } } });
   if (!assignment || !(await removeSalesAssignment(assignment.event.organizationId, id))) return { error: "Asignación no encontrada." };
   await audit(staff.id, "sales.unassign", assignment.userId, { eventId: assignment.eventId, sessionId: assignment.sessionId });
   revalidatePath(`/usuarios/${assignment.userId}`);
@@ -70,7 +70,7 @@ export async function removeSalesAssignmentAction(_prev: FormState, formData: Fo
 
 export async function toggleSalesAssignmentAction(_prev: FormState, formData: FormData): Promise<FormState> {
   const staff = await requireEditor(ROLES.users);
-  const target = await prisma.salesAssignment.findFirst({ where: { id: String(formData.get("assignmentId") ?? ""), event: organizationScope(staff) }, include: { event: { select: { organizationId: true } } } });
+  const target = await prisma.salesAssignment.findFirst({ where: { id: String(formData.get("assignmentId") ?? ""), ...assignmentScope(staff) }, include: { event: { select: { organizationId: true } } } });
   const updated = target ? await toggleSalesAssignment(target.event.organizationId, target.id) : null;
   if (!updated) return { error: "Asignación no encontrada." };
   await audit(staff.id, updated.active ? "sales.assignment_on" : "sales.assignment_off", updated.userId, { assignmentId: updated.id });

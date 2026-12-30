@@ -12,10 +12,13 @@ import { MODE_LABEL } from "@/lib/labels";
  */
 export async function ClientControlView({
   event,
+  team = false,
   funcion,
   estado,
 }: {
   event: { id: string; title: string; mode: "CONTROL" | "TICKETING" | "GUEST_LIST"; clientAccessUntil: Date | null };
+  /** Lo mira el dueño o administrador del organizador (no una cuenta de cliente). */
+  team?: boolean;
   funcion?: string;
   estado?: string;
 }) {
@@ -36,13 +39,13 @@ export async function ClientControlView({
       <AutoRefresh seconds={30} />
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <Link href="/cliente" className="text-sm text-[var(--ink-dim)] hover:text-[var(--ink)] print:hidden">
-            ← Mis eventos
+          <Link href={team ? "/eventos" : "/cliente"} className="text-sm text-[var(--ink-dim)] hover:text-[var(--ink)] print:hidden">
+            ← {team ? "Eventos" : "Mis eventos"}
           </Link>
           <h1 className="mt-1 text-2xl font-semibold tracking-tight">{event.title}</h1>
           <p className="text-sm text-[var(--ink-muted)]">
             {MODE_LABEL[event.mode]} · solo lectura · se actualiza cada 30 segundos
-            {event.clientAccessUntil && ` · tu acceso se cierra el ${formatDateTime(event.clientAccessUntil, tz)}`}
+            {!team && event.clientAccessUntil && ` · tu acceso se cierra el ${formatDateTime(event.clientAccessUntil, tz)}`}
           </p>
         </div>
         <div className="flex flex-wrap gap-2 print:hidden">

@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { zonedDateTimeToUtc } from "@ticketera/core";
-import { defaultClientAccessUntil, prisma } from "@ticketera/db";
+import { DomainError, defaultClientAccessUntil, organizerNamed, prisma, setClientTeam } from "@ticketera/db";
 import { formObject, zodErrors, type FormState } from "@/lib/forms";
 import { requirePlatform } from "@/lib/session";
 import { logAudit } from "@/lib/audit";
@@ -22,10 +22,29 @@ export async function createClientAction(_prev: FormState, formData: FormData): 
     where: { organizationId: staff.organization.id, name: parsed.data.name },
   });
   if (exists) return { fieldErrors: { name: "Ya existe un cliente con ese nombre." } };
-  const client = await prisma.client.create({ data: { organizationId: staff.organization.id, ...parsed.data } });
+  // Si hay un organizador con ese nombre, es la misma empresa: su equipo trabaja los eventos de este cliente.
+  const team = staff.organization.isPlatform ? await organizerNamed(prisma, parsed.data.name) : null;
+  const client = await prisma.client.create({ data: { organizationId: staff.organization.id, ...parsed.data, teamOrganizationId: team?.id ?? null } });
   await logAudit({ actorType: "staff", actorId: staff.id, action: "client.create", entity: "Client", entityId: client.id });
   revalidatePath("/clientes");
-  return { ok: true };
+  return { ok: true, message: team ? `Cliente creado y unido al organizador ${team.name}: su equipo podrá trabajar sus eventos.` : "Cliente creado." };
+}
+
+/** Qué organizador es esta misma empresa: sus cuentas ven y trabajan los eventos que iPass le opera. Vacío: ninguno. */
+export async function setClientTeamAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  const staff = await requirePlatform();
+  const clientId = String(formData.get("clientId") ?? "");
+  const organizationId = String(formData.get("teamOrganizationId") ?? "") || null;
+  try {
+    const client = await setClientTeam({ clientId, organizationId });
+    await logAudit({ actorType: "staff", actorId: staff.id, action: "client.team", entity: "Client", entityId: client.id, data: { teamOrganizationId: organizationId } });
+    revalidatePath("/clientes");
+    revalidatePath("/eventos", "layout");
+    return { ok: true, message: client.teamOrganization ? `Listo: el equipo de ${client.teamOrganization.name} trabaja sus eventos.` : "Listo: ya no tiene un equipo propio." };
+  } catch (error) {
+    if (error instanceof DomainError) return { error: error.message };
+    throw error;
+  }
 }
 
 /**

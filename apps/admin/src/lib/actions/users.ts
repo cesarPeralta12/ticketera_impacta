@@ -2,12 +2,14 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { DomainError, MIN_PASSWORD_LENGTH, StaffRole, createStaffUser, moveStaffAccount, prisma, renewTemporaryPasswords, revokeAllSessions } from "@ticketera/db";
+import { slugify } from "@ticketera/core";
+import { DomainError, MIN_PASSWORD_LENGTH, StaffRole, createStaffUser, moveStaffAccount, pendingAccessWhere, prisma, renewTemporaryPasswords, revokeAllSessions } from "@ticketera/db";
 import { formObject, zodErrors, type FormState } from "@/lib/forms";
 import { STAFF_ROLES, accountOrganizationId, canManageRole } from "@/lib/account-scope";
 import { ROLE_LABEL } from "@/lib/labels";
 import { ROLES, isGlobalView, requireAccountAdmin, requireEditor, requirePlatform } from "@/lib/session";
 import { logAudit } from "@/lib/audit";
+import { xlsx } from "@/lib/xlsx";
 
 const staffSchema = z.object({
   name: z.string({ error: "Ingresa el nombre." }).min(3).max(120),
@@ -169,18 +171,69 @@ export async function accessListAction(userIds: string[]): Promise<AccessListRes
   }
 }
 
-/** Pasa la cuenta de un portero, cajero o barra a otra organización (solo iPass). Pierde lo que tenía asignado. */
+/** El Excel de un grupo de Usuarios (en base64) y cuántas contraseñas temporales nuevas lleva. */
+export type AccountSheetResult = { ok: true; name: string; file: string; renewed: number } | { ok: false; error: string };
+
+/**
+ * Excel con las cuentas de una organización. Con `withPasswords`, a las que todavía entran con una contraseña temporal se
+ * les genera otra y sale en el archivo; la que cada persona eligió está cifrada y no la puede ver nadie.
+ */
+export async function accountSheetAction(organizationId: string, withPasswords: boolean): Promise<AccountSheetResult> {
+  const staff = await requireAccountAdmin();
+  const id = isGlobalView(staff) ? String(organizationId) : staff.organization.id;
+  const organization = await prisma.organization.findUnique({ where: { id }, select: { id: true, name: true, isPlatform: true } });
+  if (!organization) return { ok: false, error: "Organización no encontrada." };
+  const passwords = new Map<string, string>();
+  if (withPasswords) {
+    const pending = await prisma.membership.findMany({ where: { organizationId: id, ...pendingAccessWhere }, select: { userId: true } });
+    try {
+      const renewed = pending.length > 0 ? await renewTemporaryPasswords({ userIds: pending.map((p) => p.userId), organizationId: id }) : [];
+      for (const r of renewed) {
+        passwords.set(r.userId, r.password);
+        // Queda anotado quién lo hizo y con qué cuentas; la contraseña, nunca.
+        await logAudit({ actorType: "staff", actorId: staff.id, organizationId: id, action: "staff.temp_password", entity: "StaffUser", entityId: r.userId });
+      }
+    } catch (error) {
+      if (error instanceof DomainError) return { ok: false, error: error.message };
+      throw error;
+    }
+  }
+  const members = await prisma.membership.findMany({
+    where: { organizationId: id, ...(staff.platform ? {} : { role: { in: STAFF_ROLES } }) },
+    orderBy: [{ role: "asc" }, { user: { name: "asc" } }],
+    select: { userId: true, role: true, client: { select: { name: true } }, user: { select: { name: true, email: true, active: true, mustChangePassword: true } } },
+  });
+  const panel = (process.env.ADMIN_URL ?? "").replace(/\/$/, "") || "Panel de iPass";
+  const rows = members.map((m) => [
+    m.user.name,
+    m.user.email,
+    passwords.get(m.userId) ?? (m.user.mustChangePassword ? "Temporal: la que se le entregó" : "La eligió la persona"),
+    m.client ? `${ROLE_LABEL[m.role]} · ${m.client.name}` : ROLE_LABEL[m.role],
+    m.user.active ? "Activa" : "Desactivada",
+    m.role === "OPERATOR" || m.role === "BAR" ? "App del celular" : panel,
+  ]);
+  const name = organization.isPlatform ? "iPass" : organization.name;
+  const file = xlsx([{ name: "Cuentas", header: true, widths: [28, 34, 32, 30, 14, 36], textColumns: [2], rows: [["Nombre", "Correo", "Contraseña", "Rol", "Estado", "Dónde entra"], ...rows] }]);
+  return { ok: true, name: `cuentas-${slugify(name) || "ipass"}.xlsx`, file: Buffer.from(file).toString("base64"), renewed: passwords.size };
+}
+
+/**
+ * Pasa una cuenta creada en el lugar equivocado a otra organización (solo iPass): el personal, a cualquiera; un
+ * administrador de iPass, a un organizador. Conserva lo asignado que también trabaja la nueva.
+ */
 export async function moveAccountAction(_prev: FormState, formData: FormData): Promise<FormState> {
   const staff = await requirePlatform();
   const userId = String(formData.get("userId") ?? "");
   const toOrganizationId = String(formData.get("organizationId") ?? "");
+  if (userId === staff.id) return { error: "No puedes pasar tu propia cuenta." };
   const fromOrganizationId = await accountOrganizationId(staff, userId);
   if (!fromOrganizationId) return { error: "Cuenta no encontrada." };
   try {
     const moved = await moveStaffAccount({ userId, fromOrganizationId, toOrganizationId });
     await logAudit({ actorType: "staff", actorId: staff.id, action: "staff.move", entity: "StaffUser", entityId: userId, data: { from: fromOrganizationId, to: toOrganizationId } });
     revalidatePath("/usuarios", "layout");
-    return { ok: true, message: `Listo: la cuenta ahora es de ${moved.organizationName}. Asígnale abajo lo que va a trabajar.` };
+    revalidatePath("/promotores", "layout");
+    return { ok: true, message: `Listo: la cuenta ahora es de ${moved.organizationName}. Revisa abajo lo que tiene asignado.` };
   } catch (error) {
     if (error instanceof DomainError) return { error: error.message };
     throw error;

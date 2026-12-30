@@ -143,7 +143,8 @@ export function EventFields({
               ))}
             </select>
             <span className="text-xs font-normal text-[var(--ink-dim)]">
-              Elegirlo no le muestra el evento todavía: después ábrele el acceso en «Espacio del cliente».
+              Si es un organizador, su administrador ve el evento desde que se publica (sin cambiar nada) y a su personal se lo asignas en
+              Usuarios. Si no, ábrele el acceso en «Espacio del cliente».
             </span>
           </label>
         )}

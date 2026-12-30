@@ -19,6 +19,7 @@ import { INACTIVE_CONTROL, type DoorStaff } from "./mobile";
 import { expireTimedTickets } from "./nightlife";
 import { canSellSession, salesAccess, sellableSessionsWhere } from "./sales-scope";
 import { requireEnv } from "./shared";
+import { workEventWhere } from "./team";
 import { findWristband } from "./wristband-reading";
 
 export type RedeemStaff = Pick<DoorStaff, "id" | "role" | "organizationId"> & {
@@ -50,7 +51,7 @@ export async function canRedeemNfc(staff: RedeemStaff) {
 export async function canRedeemSession(staff: RedeemStaff, sessionId: string) {
   if (!(await canRedeemNfc(staff))) return false;
   const session = await prisma.eventSession.findFirst({
-    where: { id: sessionId, cancelledAt: null, event: { organizationId: staff.organizationId, status: { not: "CANCELLED" } }, NOT: { event: INACTIVE_CONTROL } },
+    where: { id: sessionId, cancelledAt: null, event: { ...workEventWhere(staff), status: { not: "CANCELLED" } }, NOT: { event: INACTIVE_CONTROL } },
     select: { id: true, eventId: true, event: { select: { mode: true, wristbandAccess: true } } },
   });
   if (!session) return false;
@@ -91,7 +92,7 @@ export async function redeemSessions(staff: RedeemStaff, now = new Date()) {
       ],
       cancelledAt: null,
       startsAt: { gt: new Date(now.getTime() - 48 * 60 * 60_000) },
-      event: { organizationId: staff.organizationId, status: { not: "CANCELLED" } },
+      event: { ...workEventWhere(staff), status: { not: "CANCELLED" } },
       NOT: { event: INACTIVE_CONTROL },
     },
     orderBy: { startsAt: "asc" },
@@ -160,7 +161,7 @@ export async function findTicketForRedeem(staff: RedeemStaff, sessionId: string,
 
   // Una entrada de otra organización no existe para esta cuenta; una de otra función de las suyas, se dice.
   if (ticket.sessionId !== sessionId) {
-    const own = await prisma.eventSession.count({ where: { id: ticket.sessionId, event: { organizationId: staff.organizationId } } });
+    const own = await prisma.eventSession.count({ where: { id: ticket.sessionId, event: workEventWhere(staff) } });
     return { ok: false, reason: own > 0 ? "WRONG_SESSION" : "NOT_FOUND" };
   }
 

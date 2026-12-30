@@ -5,7 +5,7 @@ import { connection } from "next/server";
 import { formatDateTime, isSeatedTablesLayout, isTablesLayout, mapItemsOf } from "@ticketera/core";
 import { canSellSession, prisma, salesAccess, salesCutoff } from "@ticketera/db";
 import { POS_SESSION_INCLUDE, posOffer } from "@/lib/pos-offer";
-import { ROLES, requireStaff } from "@/lib/session";
+import { ROLES, requireStaff, workEvents } from "@/lib/session";
 import { PosForm } from "./pos-form";
 
 export const metadata: Metadata = { title: "Vender" };
@@ -24,7 +24,7 @@ export default async function PosSessionPage({ params }: Props) {
     where: {
       id: (await params).sessionId,
       cancelledAt: null,
-      event: { organizationId: staff.organization.id, status: "PUBLISHED", mode: "TICKETING" },
+      event: { ...workEvents(staff), status: "PUBLISHED", mode: "TICKETING" },
     },
     include: POS_SESSION_INCLUDE,
   });

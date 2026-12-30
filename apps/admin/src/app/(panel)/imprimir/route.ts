@@ -18,8 +18,9 @@ const MAX_TICKETS = 2000;
 /**
  * PDF de entradas para imprimir:
  *   /imprimir?lote=<id>[&desde=1&hasta=20][&formato=carta3][&arte=0][&csv=1]
- *   /imprimir?funcion=<id>[&tipo=<id>][&alcance=todas|online|boleteria|invitaciones|impresas|importadas][&orden=serie|nombre][&formato=…]
- *   /imprimir?importacion=<id>[&formato=…]   (las entradas de una importación desde Excel)
+ *   /imprimir?funcion=<id>[&tipo=<id>][&alcance=todas|online|boleteria|invitaciones|impresas|importadas][&orden=serie|nombre][&diseno=<id>][&formato=…]
+ *   /imprimir?importacion=<id>[&diseno=<id>][&formato=…]   (las entradas de una importación desde Excel)
+ * Diseño de fondo: las de un lote salen con el suyo; las demás, con `diseno`. Con `diseno` vacío, todas en blanco.
  * Solo quien administra el evento (no las cuentas de solo lectura). Cada impresión y reimpresión queda en Seguridad.
  */
 export async function GET(req: Request) {
@@ -33,10 +34,10 @@ export async function GET(req: Request) {
   const org = { event: { organizationId: staff.organization.id } };
 
   let where: Prisma.TicketWhereInput;
-  let batch: Awaited<ReturnType<typeof prisma.printBatch.findFirst<{ include: { art: true } }>>> = null;
+  let batch: Awaited<ReturnType<typeof prisma.printBatch.findFirst>> = null;
   let range: { from: number; to: number } | null = null;
   if (q("lote")) {
-    batch = await prisma.printBatch.findFirst({ where: { id: q("lote"), session: org }, include: { art: true } });
+    batch = await prisma.printBatch.findFirst({ where: { id: q("lote"), session: org } });
     if (!batch) return Response.json({ error: "Lote no encontrado." }, { status: 404 });
     where = { printBatchId: batch.id, status: { not: "CANCELLED" } };
     const from = Number(q("desde"));
@@ -63,6 +64,7 @@ export async function GET(req: Request) {
       ticketType: { select: { name: true, unitAmount: true, currency: true, accessMethods: true } },
       seat: { include: { section: { select: { name: true } } } },
       credit: { select: { tableNumber: true, seat: { select: { label: true } } } },
+      printBatch: { select: { artId: true } },
       order: { select: { channel: true, buyerName: true } },
       session: { include: { event: { include: { organization: { select: { name: true } } } }, venue: true } },
     },
@@ -87,6 +89,15 @@ export async function GET(req: Request) {
     });
   }
 
+  // En un lote, «Sin el diseño de fondo» (arte=0); en una función o una importación, el que se eligió (vacío: ninguno).
+  const chosen = q("diseno");
+  const blank = q("arte") === "0" || chosen === "";
+  const artOf = (t: (typeof tickets)[number]) => (blank ? null : (t.printBatch?.artId ?? chosen ?? null));
+  const arts = await prisma.ticketArt.findMany({
+    where: { organizationId: staff.organization.id, id: { in: [...new Set(tickets.map(artOf))].filter((id) => id !== null) } },
+    select: { id: true, mimeType: true, data: true },
+  });
+
   const secret = requireEnv("TICKET_QR_SECRET");
   const printable: PrintableTicket[] = await Promise.all(
     tickets.map(async (t) => {
@@ -107,11 +118,11 @@ export async function GET(req: Request) {
         seat: tableLabel(t.ticketType.name, t.credit?.tableNumber, t.credit?.seat?.label) ?? (t.seat ? `${t.seat.section.name} · ${t.seat.label}` : null),
         conditions: ww.conditions.slice(0, 2),
         barcode: t.ticketType.accessMethods.includes("BARCODE"),
+        artId: artOf(t),
       };
     }),
   );
-  const art = batch?.art && q("arte") !== "0" ? { bytes: new Uint8Array(batch.art.data), mimeType: batch.art.mimeType } : null;
-  const pdf = await ticketsPdf(printable, format, art);
+  const pdf = await ticketsPdf(printable, format, arts.map((a) => ({ id: a.id, mimeType: a.mimeType, bytes: new Uint8Array(a.data) })));
   await recordPrinting({ ticketIds: tickets.map((t) => t.id), staffId: staff.id, scope: batch ? `lote ${batch.prefix}` : "funcion" });
   const name = batch ? `entradas-${batch.prefix}${range ? `-${range.from}-${range.to}` : ""}` : "entradas";
   return new Response(new Uint8Array(pdf), {

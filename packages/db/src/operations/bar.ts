@@ -8,6 +8,7 @@ import { prisma } from "../client";
 import { BAR_APP_ROLES, type DoorStaff } from "./mobile";
 import { nightVouchers, redeemVoucher, type Voucher } from "./nightlife";
 import { canSellSession, salesAccess, sellableSessionsWhere } from "./sales-scope";
+import { workEventWhere } from "./team";
 
 /** Una noche sigue en la barra hasta 12 h después de empezar (se consume durante la noche). */
 const NIGHT_HOURS = 12;
@@ -23,7 +24,7 @@ export async function getBarNights(staff: DoorStaff, now = new Date()) {
       ...sellableSessionsWhere(access),
       cancelledAt: null,
       startsAt: { gt: new Date(now.getTime() - NIGHT_HOURS * 3_600_000), lt: new Date(now.getTime() + 14 * 86_400_000) },
-      event: { organizationId: staff.organizationId, status: "PUBLISHED" },
+      event: { ...workEventWhere(staff), status: "PUBLISHED" },
       credits: { some: { amount: { gt: 0 } } },
     },
     orderBy: { startsAt: "asc" },
@@ -46,7 +47,7 @@ export async function getBarNights(staff: DoorStaff, now = new Date()) {
 async function canServeNight(staff: DoorStaff, sessionId: string, now: Date) {
   if (!canUseBar(staff)) return null;
   const session = await prisma.eventSession.findFirst({
-    where: { id: sessionId, cancelledAt: null, event: { organizationId: staff.organizationId, status: { not: "CANCELLED" } } },
+    where: { id: sessionId, cancelledAt: null, event: { ...workEventWhere(staff), status: { not: "CANCELLED" } } },
     select: { id: true, eventId: true, startsAt: true, venue: { select: { name: true, timezone: true } }, event: { select: { title: true } } },
   });
   if (!session) return null;

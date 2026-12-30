@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { formatDateTime } from "@ticketera/core";
 import { canRedeemSession, prisma } from "@ticketera/db";
-import { ROLES, requireStaff } from "@/lib/session";
+import { ROLES, requireStaff, workEvents } from "@/lib/session";
 import { RedeemTerminal } from "./redeem-terminal";
 
 export const metadata: Metadata = { title: "Vincular tarjetas y manillas" };
@@ -14,7 +14,7 @@ export default async function RedeemPage({ params }: Props) {
   await connection();
   const staff = await requireStaff(ROLES.pos);
   const session = await prisma.eventSession.findFirst({
-    where: { id: (await params).sessionId, cancelledAt: null, event: { organizationId: staff.organization.id } },
+    where: { id: (await params).sessionId, cancelledAt: null, event: workEvents(staff) },
     include: { event: { select: { title: true, mode: true, status: true, wristbandAccess: true } }, venue: { select: { name: true, timezone: true } } },
   });
   if (!session) notFound();

@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { connection } from "next/server";
 import {
   currentPrice,
@@ -27,7 +27,7 @@ import {
   type SaleState,
   type ZoneShape,
 } from "@ticketera/core";
-import { getSessionStock, getZoneAvailability, prisma, salesCutoff } from "@ticketera/db";
+import { eventTeamIds, getSessionStock, getZoneAvailability, prisma, salesCutoff } from "@ticketera/db";
 import { AccessMethodsField } from "@/components/access-methods-field";
 import { TicketTypeForm } from "@/components/ticket-type-form";
 import { ActionForm } from "@/components/action-form";
@@ -56,7 +56,7 @@ import { PrintedCard } from "./printed-card";
 import { ControlSessionView } from "./control-view";
 import { SessionTimesFields } from "@/components/session-times-fields";
 import { seatingLabel } from "@/lib/labels";
-import { ROLES, requireStaff } from "@/lib/session";
+import { ROLES, requireStaff, watchedEvent } from "@/lib/session";
 
 export const metadata: Metadata = { title: "Función" };
 
@@ -115,7 +115,7 @@ export default async function SessionPage({ params, searchParams }: Props) {
   const session = await prisma.eventSession.findFirst({
     where: { id: sessionId, eventId: id, event: { organizationId: staff.organization.id } },
     include: {
-      event: true,
+      event: { include: { client: { select: { teamOrganizationId: true } } } },
       venue: {
         include: {
           sections: { where: { archivedAt: null }, orderBy: { sortOrder: "asc" }, include: { seats: { select: { x: true, y: true, number: true } } } },
@@ -129,6 +129,7 @@ export default async function SessionPage({ params, searchParams }: Props) {
       },
     },
   });
+  if (!session && (await watchedEvent(staff, id))) redirect(`/cliente/${id}`);
   if (!session) notFound();
   // Evento de control (privado, solo iPass): su propia vista, sin precios, boletería ni invitaciones.
   if (session.event.mode === "CONTROL") return <ControlSessionView staff={staff} eventId={id} sessionId={session.id} requested={requested} />;
@@ -740,7 +741,7 @@ export default async function SessionPage({ params, searchParams }: Props) {
 
       {tab === "mas" && (
         <div className="grid items-start gap-6 lg:grid-cols-2">
-          {!guestList && <SessionSellersCard session={session} organizationId={staff.organization.id} canEdit={staff.canAdminister} />}
+          {!guestList && <SessionSellersCard session={session} organizationIds={eventTeamIds(session.event)} canEdit={staff.canAdminister} />}
           {!guestList && (
             <section className="card p-6">
               <h2 className="eyebrow mb-4 flex items-center gap-2">

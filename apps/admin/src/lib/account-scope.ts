@@ -1,5 +1,4 @@
-import type { StaffRole } from "@ticketera/db";
-import { prisma } from "@ticketera/db";
+import { prisma, teamEventWhere, type StaffRole } from "@ticketera/db";
 import type { Staff } from "./session";
 
 /** Cuentas de personal: las que un organizador con administración propia puede crear y manejar (no otros administradores). */
@@ -30,3 +29,7 @@ export async function accountOrganizationId(staff: Staff, userId: string): Promi
 
 /** Filtro de organización para buscar por id algo que `staff` puede administrar (iPass: de cualquier organizador). */
 export const organizationScope = (staff: Staff) => (staff.platform ? {} : { organizationId: staff.organization.id });
+
+/** Las asignaciones (puerta, venta) que puede cambiar: iPass, todas; un organizador, las de su personal en los eventos que trabaja. */
+export const assignmentScope = (staff: Staff) =>
+  staff.platform ? null : { event: teamEventWhere(staff.organization.id), user: { memberships: { some: { organizationId: staff.organization.id } } } };

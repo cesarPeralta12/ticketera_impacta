@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { formatClock, formatDateTime, parseProgram, sessionNoun, sessionTimesInput, timeZoneLabel, utcToZonedInput } from "@ticketera/core";
-import { ACCESS_REPORT_DELAY_MINUTES, ACCESS_REPORT_FALLBACK_HOURS, accessReportDueAt, prisma } from "@ticketera/db";
+import { ACCESS_REPORT_DELAY_MINUTES, ACCESS_REPORT_FALLBACK_HOURS, accessReportDueAt, eventTeamIds, prisma } from "@ticketera/db";
 import { AccessMethodsField } from "@/components/access-methods-field";
 import { AccessTypeForm } from "@/components/access-type-form";
 import { ActionForm } from "@/components/action-form";
@@ -37,7 +37,7 @@ export async function ControlSessionView({ staff, eventId, sessionId, requested 
   const session = await prisma.eventSession.findFirstOrThrow({
     where: { id: sessionId, eventId, event: { organizationId: staff.organization.id } },
     include: {
-      event: { select: { id: true, title: true, category: true, status: true, accessReportEmails: true } },
+      event: { select: { id: true, title: true, category: true, status: true, accessReportEmails: true, organizationId: true, client: { select: { teamOrganizationId: true } } } },
       venue: {
         select: {
           id: true,
@@ -55,9 +55,9 @@ export async function ControlSessionView({ staff, eventId, sessionId, requested 
   const [counts, operators, lastImport] = await Promise.all([
     prisma.ticket.groupBy({ by: ["ticketTypeId", "status"], where: { sessionId: session.id }, _count: true }),
     prisma.staffUser.findMany({
-      where: { active: true, memberships: { some: { organizationId: staff.organization.id, role: "OPERATOR" } } },
+      where: { active: true, memberships: { some: { organizationId: { in: eventTeamIds(session.event) }, role: "OPERATOR" } } },
       orderBy: { name: "asc" },
-      select: { id: true, name: true, email: true },
+      select: { id: true, name: true, email: true, memberships: { take: 1, select: { organization: { select: { name: true, isPlatform: true } } } } },
     }),
     prisma.importBatch.findFirst({ where: { eventId, status: "CONFIRMED" }, orderBy: { confirmedAt: "desc" }, select: { confirmedAt: true, ticketCount: true } }),
   ]);
@@ -373,6 +373,7 @@ export async function ControlSessionView({ staff, eventId, sessionId, requested 
                   {freeOperators.map((o) => (
                     <option key={o.id} value={o.id}>
                       {o.name} · {o.email}
+                      {o.memberships[0] && !o.memberships[0].organization.isPlatform && ` · ${o.memberships[0].organization.name}`}
                     </option>
                   ))}
                 </select>

@@ -51,7 +51,7 @@ export default async function TicketPage({ params, searchParams }: Props) {
           id: true,
           eventId: true,
           startsAt: true,
-          event: { select: { title: true, wristbandAccess: true } },
+          event: { select: { title: true, wristbandAccess: true, organizationId: true } },
           venue: { select: { name: true, timezone: true, zones: { orderBy: [{ level: "asc" }, { name: "asc" }], select: { id: true, name: true } } } },
         },
       },
@@ -66,7 +66,9 @@ export default async function TicketPage({ params, searchParams }: Props) {
   const status = TICKET_STATUS[ticket.status];
   const place = tableLabel(ticket.ticketType.name, ticket.credit?.tableNumber, ticket.credit?.seat?.label) ?? ticket.seat?.label;
   const max = ticket.ticketType.maxEntries;
-  const editable = !staff.readOnly && ticket.status !== "CANCELLED";
+  // Un evento que le opera iPass solo lo mira.
+  const canEdit = !staff.readOnly && (isGlobalView(staff) || ticket.session.event.organizationId === staff.organization.id);
+  const editable = canEdit && ticket.status !== "CANCELLED";
   // Manilla con QR: la vigente y las que tuvo antes.
   const separate = ticket.session.event.wristbandAccess;
   const wristband = ticket.wristbands.find((w) => w.activeKey !== null);
@@ -172,7 +174,7 @@ export default async function TicketPage({ params, searchParams }: Props) {
           ) : (
             <p className="text-sm text-[var(--ink-muted)]">
               Todavía no tiene una manilla vinculada: solo pasa por la puerta principal.
-              {ticket.status !== "CANCELLED" && !staff.readOnly && (
+              {editable && (
                 <>
                   {" "}
                   {/* Carga completa: la pantalla de canje es la única con permiso de cámara. */}
@@ -196,7 +198,7 @@ export default async function TicketPage({ params, searchParams }: Props) {
                 ))}
             </ul>
           )}
-          {wristband && !staff.readOnly && (
+          {wristband && canEdit && (
             <ActionForm action={unlinkWristbandAction} confirm="¿Dar de baja esta manilla? Deja de abrir las zonas internas." className="flex flex-wrap items-end gap-3 border-t border-[var(--border)] pt-3">
               <input type="hidden" name="ticketId" value={ticket.id} />
               <label className="label min-w-[16rem] flex-1">

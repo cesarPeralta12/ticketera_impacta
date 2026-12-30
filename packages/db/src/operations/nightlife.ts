@@ -143,9 +143,9 @@ function clampReadAt(readAt: Date | undefined, now: Date) {
 export async function redeemVoucher(input: { raw: string; sessionId: string; staffId: string; note?: string; readAt?: Date; now?: Date }): Promise<VoucherRedeem> {
   const now = input.now ?? new Date();
   // Una cuenta con funciones asignadas solo cobra en la barra de esas noches.
-  const session = await prisma.eventSession.findUnique({ where: { id: input.sessionId }, select: { id: true, eventId: true, event: { select: { organizationId: true } } } });
+  const session = await prisma.eventSession.findUnique({ where: { id: input.sessionId }, select: { id: true, eventId: true } });
   if (!session) throw new DomainError("NOT_FOUND", "Noche no encontrada.");
-  await assertCanSell(prisma, { userId: input.staffId, organizationId: session.event.organizationId, session, now });
+  await assertCanSell(prisma, { userId: input.staffId, session, now });
 
   const found = await getVoucher(input.raw, input.sessionId);
   if (!found.ok) return { status: "REJECTED", code: found.code, reason: found.reason };

@@ -33,7 +33,7 @@ export default async function SearchPage({ searchParams }: Props) {
       ? [[], [], [], []]
       : await Promise.all([
           prisma.event.findMany({
-            where: { ...scope, OR: [{ title: contains }, { slug: contains }] },
+            where: { AND: [scope, { OR: [{ title: contains }, { slug: contains }] }] },
             orderBy: { createdAt: "desc" },
             take: LIMIT,
             select: { id: true, title: true, status: true, mode: true, organization: { select: { name: true } }, sessions: { orderBy: { startsAt: "asc" }, take: 1, select: { startsAt: true, venue: { select: { timezone: true } } } } },

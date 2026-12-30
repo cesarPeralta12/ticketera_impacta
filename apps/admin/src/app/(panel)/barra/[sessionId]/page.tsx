@@ -7,7 +7,7 @@ import { nightConsumption, prisma, searchNightVouchers } from "@ticketera/db";
 import { FilterForm } from "@/components/filter-form";
 import { PAGE_SIZE, Pager, pageFrom } from "@/components/pager";
 import { staffCanSell } from "@/lib/sales-access";
-import { ROLES, requireStaff } from "@/lib/session";
+import { ROLES, requireStaff, workEvents } from "@/lib/session";
 import { BarTerminal } from "./bar-terminal";
 
 export const metadata: Metadata = { title: "Barra" };
@@ -19,7 +19,7 @@ export default async function BarNightPage({ params, searchParams }: Props) {
   const staff = await requireStaff(ROLES.bar);
   const { sessionId } = await params;
   const night = await prisma.eventSession.findFirst({
-    where: { id: sessionId, event: { organizationId: staff.organization.id } },
+    where: { id: sessionId, event: workEvents(staff) },
     include: { event: { select: { title: true } }, venue: { select: { name: true, timezone: true } } },
   });
   if (!night) notFound();

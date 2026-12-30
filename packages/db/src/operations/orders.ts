@@ -407,7 +407,7 @@ export async function createPendingOrder(
       const units = priced.reduce((sum, l) => sum + l.quantity, 0);
       if (rule && channel === "PROMOTER") {
         // Solo las funciones que tiene asignadas (con su vigencia) y, si tiene cupo, sin pasarse de él.
-        await assertCanSell(tx, { userId: promoterId, organizationId: event.organizationId, session: { id: data.sessionId, eventId: event.id }, now });
+        await assertCanSell(tx, { userId: promoterId, session: { id: data.sessionId, eventId: event.id }, now });
         if (rule.quota !== null) {
           const sold = await tx.orderItem.aggregate({
             where: {

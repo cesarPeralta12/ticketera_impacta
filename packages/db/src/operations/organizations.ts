@@ -10,6 +10,7 @@ import { prisma } from "../client";
 import type { OrganizationStatus } from "../generated/prisma/client";
 import { hashPassword } from "./accounts";
 import { DomainError, audit, isUniqueViolation } from "./shared";
+import { organizerNamed, plainName } from "./team";
 
 async function uniqueOrganizationSlug(name: string) {
   const base = slugify(name) || "organizador";
@@ -57,6 +58,12 @@ export async function createOrganizer(input: {
           memberships: { create: { organizationId: organization.id, role: "ADMIN" } },
         },
       });
+      // Si ya era cliente de iPass con ese nombre, es la misma empresa: su equipo trabaja los eventos que iPass le opera.
+      if ((await organizerNamed(tx, organization.name))?.id === organization.id) {
+        const clients = await tx.client.findMany({ where: { organization: { isPlatform: true }, teamOrganizationId: null }, select: { id: true, name: true } });
+        const same = clients.filter((c) => plainName(c.name) === plainName(organization.name)).map((c) => c.id);
+        if (same.length > 0) await tx.client.updateMany({ where: { id: { in: same } }, data: { teamOrganizationId: organization.id } });
+      }
       await audit(tx, {
         actorType: "staff",
         actorId: input.actorId,
